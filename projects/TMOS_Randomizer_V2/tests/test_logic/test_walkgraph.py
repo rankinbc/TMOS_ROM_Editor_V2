@@ -205,6 +205,59 @@ def test_edge_rows_never_join_separate_areas(rom, world):
                 assert len({x for x, _ in pairs}) == len(pairs) == len({y for _, y in pairs})
 
 
+def test_edge_columns_behave_like_ordinary_cells(rom, world):
+    """Columns 0 and 15 are stood on only after arriving there, and a step
+    into them from inside crosses at once. The graph treats them as ordinary
+    cells, which is the same thing as long as (a) every walkable cell in
+    them can be stepped or jumped into from inside on its own row, and (b)
+    they never join two interior areas that are otherwise apart. Both hold
+    on every screen of the game; this test is the guard."""
+    from tmos_randomizer.logic.walkgraph import _REACH, collision_types
+
+    def interior_areas(types, free):
+        area = {}
+        count = 0
+        for r in range(2, ROWS - 1):
+            for c in range(1, COLS - 1):
+                if (r, c) in area or types[r * COLS + c] not in free:
+                    continue
+                area[(r, c)] = count
+                stack = [(r, c)]
+                while stack:
+                    y, x = stack.pop()
+                    for dy, dx in _REACH:
+                        q = (y + dy, x + dx)
+                        if (
+                            2 <= q[0] < ROWS - 1 and 1 <= q[1] < COLS - 1
+                            and q not in area and types[q[0] * COLS + q[1]] in free
+                        ):
+                            area[q] = count
+                            stack.append(q)
+                count += 1
+        return area
+
+    for chapter in world:
+        for screen in chapter:
+            types = collision_types(
+                rom, screen.top_tiles, screen.bottom_tiles, screen.datapointer
+            )
+            for model in (STRICT_MODEL, LENIENT_MODEL):
+                free = model.free_types
+                where = f"ch{chapter.chapter_num} screen {screen.relative_index:#04x}"
+                for col, beside, behind in ((0, 1, 2), (COLS - 1, COLS - 2, COLS - 3)):
+                    for r in range(2, ROWS - 1):
+                        if types[r * COLS + col] in free:
+                            assert (
+                                types[r * COLS + beside] in free
+                                or types[r * COLS + behind] in free
+                            ), where
+                reg = screen_regions(rom, screen, model)
+                joined = {}
+                for cell, area in interior_areas(types, free).items():
+                    joined.setdefault(reg.at(*cell), set()).add(area)
+                assert all(len(v) == 1 for v in joined.values()), where
+
+
 def test_zones_cover_every_node(rom, world):
     chapter = world.chapters[2]
     graph = build_walk_graph(chapter, rom, STRICT_MODEL)

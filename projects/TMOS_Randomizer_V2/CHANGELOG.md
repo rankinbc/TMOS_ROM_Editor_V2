@@ -40,7 +40,7 @@ seed. It is still registered, but no longer the default.
   `util/check-paths-emulator.py` (walking across screens along the paths
   the model says are open); both need `nes-py`. Results in
   `reports/2026-12-25_emulator-walkgraph-validation.md`.
-- **Tests**: `tests/test_logic/test_walkgraph.py` (17) and
+- **Tests**: `tests/test_logic/test_walkgraph.py` (18) and
   `tests/test_strategies/test_cohesive.py` (28), including a test that adds
   random connections inside screens to the vanilla and the shuffled graph
   and requires identical reachability from every node.

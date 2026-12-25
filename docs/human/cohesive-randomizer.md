@@ -142,5 +142,7 @@ does not do.
 tmos-randomize randomize TMOS_ORIGINAL.nes out.nes --seed 1234
 ```
 
-The spoiler log lists, per chapter, how many screens moved and that the
-layout was verified.
+The command prints two numbers: "Screens moved" (screens that sit in a new
+place, 180 at the defaults) and "Modified screens" (every screen whose
+neighbours changed, about 320). The spoiler log lists, per chapter, which
+screens moved and that the layout was verified.

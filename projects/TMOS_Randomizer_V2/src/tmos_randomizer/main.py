@@ -97,6 +97,11 @@ def cmd_randomize(args: argparse.Namespace) -> int:
         if result.spoiler_text_path:
             print(f"  Spoiler: {result.spoiler_text_path}")
         if result.stats:
+            moved = result.stats.get("screens_moved")
+            if moved is not None:
+                # Cohesive strategy: screens that sit in a new place, vs.
+                # screens whose neighbours changed (the count below).
+                print(f"  Screens moved: {moved}")
             print(f"  Modified screens: {result.stats.get('screens_modified', 0)}")
         return 0
     else:
