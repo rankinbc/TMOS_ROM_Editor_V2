@@ -121,6 +121,27 @@ This document tracks conflicts between data sources. Conflicts should be resolve
 
 ---
 
+### CONFLICT-005: Leaving a Screen — Stand on the Edge Row, or Step Into It
+
+**Status**: RESOLVED
+**Resolution Date**: 2026-12-25
+
+| Source | Claim |
+|--------|-------|
+| `logic/walkgraph.py` as first written (a reading of the edge-walk code at bank 5 `$AD65`, not checked in an emulator) | the player stands in row 11 (row 1, column 15, column 0) and then walks off |
+| Emulator frame logs, chapter 1 screens `0x18` / `0x15` | the player crosses the moment they would step into that row or column; with no neighbour the step is refused; rows 1 and 11 are never stood on |
+
+**Resolution**:
+- The emulator is right. Where a crossing leads (row 11 -> row 2, row 1 ->
+  row 10, column 15 -> column 0, column 0 -> column 15) is unchanged; what
+  changes is which edge cells are usable exits: one is usable only if the
+  player can step or jump into it from inside the screen.
+- `logic/walkgraph.py` now carries both readings (`WalkModel.edge_rows`) and
+  the cohesive randomizer requires its invariant under both.
+- Details: [collision.md](../systems/collision.md), section 6.
+
+---
+
 ## Conflict Resolution Process
 
 ### When Conflicts Are Found

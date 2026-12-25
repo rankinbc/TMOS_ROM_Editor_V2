@@ -24,6 +24,7 @@
 ### Game Systems
 - [systems/randomization-strategy.md](systems/randomization-strategy.md) - **MASTER REFERENCE**: Complete randomization strategy (consolidated)
 - [systems/navigation.md](systems/navigation.md) - WorldScreen navigation (graph-based) + **Stairway system**
+- [systems/collision.md](systems/collision.md) - **Randomizer**: per-cell collision, walking, jumping, doors that open, how a screen edge is crossed (emulator-measured)
 - [systems/chapter-indexing.md](systems/chapter-indexing.md) - **Randomizer**: Chapter-relative indexing and workarounds
 - [systems/datapointer-objectset.md](systems/datapointer-objectset.md) - **Randomizer**: CHR/ObjectSet compatibility + **Chapter-by-chapter tables**
 - [systems/disassembly-notes.md](systems/disassembly-notes.md) - ROM disassembly notes
