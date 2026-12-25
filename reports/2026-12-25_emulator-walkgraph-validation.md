@@ -5,7 +5,7 @@
 **ROM:** `TMOS_ORIGINAL.nes`, md5 `b3236db14c87f375e5f24a5b9b79f071`
 **Emulator:** nes-py 9.0.1, driven from Python (frame stepping, controller input, RAM read/write)
 **Scope:** all five chapters for the collision map, screen-edge crossings, free play on the randomized ROM and walking through screens (sections 1-4, 8); chapter 1 for walking into solids, jumping and doors (sections 5-6)
-**Reproduce:** `python util/check-edges-emulator.py --rom ROM.nes --chapter all [--vanilla TMOS_ORIGINAL.nes]` reruns sections 1-3. Sections 4-6 and 8 were one-off scripts and are not in the repository.
+**Reproduce:** `python util/check-edges-emulator.py --rom ROM.nes --chapter all [--vanilla TMOS_ORIGINAL.nes]` reruns sections 1-3; `python util/check-paths-emulator.py --rom ROM.nes --chapter all` reruns section 8. Sections 4-6 were one-off scripts and are not in the repository.
 
 ---
 

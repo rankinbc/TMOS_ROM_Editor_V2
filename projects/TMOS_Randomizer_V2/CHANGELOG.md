@@ -35,8 +35,10 @@ seed. It is still registered, but no longer the default.
   (config, loader and UI). The shuffle moves items between shops of
   different chapters and nothing checks that each chapter still sells what
   it needs. Price variation is unchanged.
-- **Checked against the running game** with `util/check-edges-emulator.py`
-  (needs `nes-py`); results in
+- **Checked against the running game** in all five chapters with
+  `util/check-edges-emulator.py` (where each edge crossing lands) and
+  `util/check-paths-emulator.py` (walking across screens along the paths
+  the model says are open); both need `nes-py`. Results in
   `reports/2026-12-25_emulator-walkgraph-validation.md`.
 - **Tests**: `tests/test_logic/test_walkgraph.py` (17) and
   `tests/test_strategies/test_cohesive.py` (28), including a test that adds
