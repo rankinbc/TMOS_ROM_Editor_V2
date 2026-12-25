@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tmos_randomizer.core.constants import NAV_BLOCKED, NAV_BUILDING_ENTRANCE
+from tmos_randomizer.core.enums import PAST_SCREEN_INDICES
 from tmos_randomizer.io.config_loader import get_default_config
 from tmos_randomizer.io.rom_reader import load_rom
 from tmos_randomizer.logic.walkgraph import (
@@ -25,6 +26,7 @@ from tmos_randomizer.strategies.cohesive import (
     analyze_chapter,
     clean_seam,
     filler_screens,
+    map_sheets,
     seam_problems,
     seam_profiles,
     shape_keys,
@@ -339,6 +341,22 @@ def test_gate_bypass_is_detected(rom):
         )
         flagged += 1
     assert flagged >= 3
+
+
+def test_screens_stay_on_their_map_sheet_and_in_their_era(rom):
+    """Era membership and several ally rules are keyed to screen indices,
+    so a screen must stay in the kind of place it came from."""
+    world = load_rom(ROM_PATH)
+    for chapter in world:
+        sheets = map_sheets(_nav(chapter), chapter.screen_count)
+        past = PAST_SCREEN_INDICES.get(chapter.chapter_num, set())
+        for kwargs in ({}, {"seam_tolerance": 6, "match_look": False}):
+            fresh = load_rom(ROM_PATH).chapters[chapter.chapter_num]
+            result = shuffle_chapter(fresh, rom, random.Random(13), **kwargs)
+            assert result.verified and not result.problems, result.problems
+            for slot, piece in result.screen_at.items():
+                assert sheets[slot] == sheets[piece]
+                assert (slot in past) == (piece in past)
 
 
 def test_seed_is_deterministic(rom):

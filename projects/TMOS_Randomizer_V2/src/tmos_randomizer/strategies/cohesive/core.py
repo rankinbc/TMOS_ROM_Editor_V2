@@ -65,6 +65,7 @@ from ...core.constants import (
     WARP_DEST_SLOTS_PER_GROUP,
     WARP_DEST_TABLE,
 )
+from ...core.enums import PAST_SCREEN_INDICES
 from ...logic.walkgraph import (
     ALL_MODELS,
     DIRECTIONS,
@@ -90,6 +91,7 @@ __all__ = [
     "cut_screens",
     "slot_keys",
     "shape_keys",
+    "map_sheets",
     "shuffle_chapter",
     "verify_chapter",
     "walk_signature",
@@ -207,6 +209,7 @@ def slot_keys(
     total = chapter.screen_count
     nav = _nav(chapter)
     in_sides = _in_sides(nav, total)
+    past = PAST_SCREEN_INDICES.get(chapter.chapter_num, set())
     keys: Dict[int, Optional[tuple]] = {}
 
     for screen in chapter:
@@ -271,6 +274,7 @@ def slot_keys(
             tuple(sides_in),
             tuple(per_model),
             look,
+            idx in past,       # era is keyed to the screen index by the engine
         )
     return keys
 
@@ -282,7 +286,8 @@ def shape_keys(
     match_look: bool = True,
 ) -> Dict[int, Optional[tuple]]:
     """Candidate key for the layout search: where the building doors are,
-    plus the look. Two screens with the same shape key *may* trade places;
+    the look, and the contiguous map (:func:`map_sheets`) the screen is on.
+    Two screens with the same shape key *may* trade places;
     whether a given trade is kept is decided by the seam rule and the zone
     invariant.
 
@@ -291,14 +296,43 @@ def shape_keys(
     case. The same screens are pinned (``None``) as in :func:`slot_keys`.
     """
     exact = slot_keys(chapter, analysis, match_look=match_look)
+    sheet = map_sheets(_nav(chapter), chapter.screen_count)
     out: Dict[int, Optional[tuple]] = {}
     for idx, key in exact.items():
         if key is None:
             out[idx] = None
             continue
         sides = tuple("open" if k in ("nav", "wall") else k for k in key[0])
-        out[idx] = (sides, key[3])
+        out[idx] = (sides, key[3], key[4], sheet[idx])
     return out
+
+
+def map_sheets(nav: Dict[int, Dict[str, int]], total: int) -> Dict[int, int]:
+    """Contiguous maps of a chapter: screens joined, in either direction, by
+    nav pointers. The present-day overworld, the past, each town, palace
+    and cave are separate sheets, linked only by stairways, time doors and
+    building doors.
+
+    A screen never leaves its sheet. Several engine rules are keyed to
+    screen *indices* (which screens belong to the past, where allies may
+    not follow, ...), so a screen has to stay in the kind of place those
+    rules were written for.
+    """
+    parent = list(range(total))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, dirs in nav.items():
+        for target in dirs.values():
+            if 0 <= target < total:
+                ra, rb = find(a), find(target)
+                if ra != rb:
+                    parent[max(ra, rb)] = min(ra, rb)
+    return {idx: find(idx) for idx in range(total)}
 
 
 # ---------------------------------------------------------------------------
