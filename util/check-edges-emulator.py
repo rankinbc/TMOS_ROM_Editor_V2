@@ -1,7 +1,7 @@
 """Check the walk graph's screen-edge model against the running game.
 
-Boots a ROM in the nes-py emulator, and for every screen of chapter 1 and
-every side that has a neighbour:
+Boots a ROM in the nes-py emulator, and for every screen of the chosen
+chapters and every side that has a neighbour:
 
   * compares the engine's live collision map (RAM $0500-$05BF) with the
     grid the randomizer builds from ROM;
@@ -13,14 +13,17 @@ Works on the original ROM and on randomized ROMs (each ROM is checked
 against its own nav bytes). Pass --vanilla to also report how many of the
 edges tested were re-wired by the randomizer.
 
-Only chapter 1 can be reached from a fresh boot. Screens whose Event byte
+A fresh boot starts in chapter 1. Other chapters are reached by writing the
+chapter number to RAM ($82) just before a screen transition: the engine then
+loads the target screen from that chapter's table. Screens whose Event byte
 opens a dialogue on entry freeze input; they are reported as "skipped".
 
 Requires nes-py (not a project dependency):  pip install nes-py
 
 Usage:
     python util/check-edges-emulator.py --rom ROM.nes [--vanilla ORIGINAL.nes]
-                                        [--screens LO:HI] [--out results.json]
+                                        [--chapter N|all] [--screens LO:HI]
+                                        [--out results.json]
 
 Exit code 0 iff every testable crossing behaved as the model predicts.
 """
@@ -52,9 +55,9 @@ A, START = 1, 8
 BUTTON = {"right": 128, "left": 64, "down": 32, "up": 16}
 NAV_RAM = {"right": 0xB4, "left": 0xB5, "down": 0xB6, "up": 0xB7}
 RAM_SCREEN, RAM_Y, RAM_X, RAM_CELL, RAM_MAP = 0xAB, 0x0602, 0x0603, 0x0605, 0x0500
+RAM_CHAPTER = 0x82  # current chapter, 0-based
 #: Event bytes that do not open a dialogue when the screen is entered.
 QUIET_EVENTS = (0x00, 0x08, 0x40)
-CHAPTER = 1
 
 
 class Game:
@@ -118,66 +121,65 @@ class Game:
                 return
 
     def walk_off(self, direction: str, limit: int = 48) -> bool:
-        """Hold a direction until the screen number changes."""
+        """Hold a direction until the game changes screen: the screen number
+        changes, or (a screen that is its own neighbour) the player jumps to
+        the far side."""
         before = self.screen()
+        axis = 0 if direction in ("up", "down") else 1
+        last = self.cell()[axis]
         for _ in range(limit):
             self.run(1, BUTTON[direction])
             if self.screen() != before:
                 return True
+            here = self.cell()[axis]
+            if abs(here - last) > 4:
+                return True
+            last = here
         return False
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--rom", required=True, help="ROM to run")
-    parser.add_argument("--vanilla", help="original ROM, to count re-wired edges")
-    parser.add_argument("--screens", default="", help="LO:HI screen range (default: all)")
-    parser.add_argument("--out", help="write per-trial results as JSON")
-    args = parser.parse_args()
-
-    try:
-        import nes_py  # noqa: F401
-    except ImportError:
-        print("nes-py is not installed:  pip install nes-py", file=sys.stderr)
-        return 2
-
-    rom = Path(args.rom).read_bytes()
-    chapter = load_rom(args.rom).chapters[CHAPTER]
-    vanilla = load_rom(args.vanilla).chapters[CHAPTER] if args.vanilla else None
-    total = chapter.screen_count
-    lo, hi = 0, total
-    if args.screens:
-        a, b = args.screens.split(":")
-        lo, hi = int(a, 0), min(int(b, 0), total)
-
-    attr = rom[MINITILE_ATTR_TABLE: MINITILE_ATTR_TABLE + 256]
-    grid = {
+def _grid(rom: bytes, chapter) -> dict:
+    return {
         s.relative_index: collision_types(rom, s.top_tiles, s.bottom_tiles, s.datapointer)
         for s in chapter
     }
 
+
+def check_chapter(game: Game, rom: bytes, world, vanilla_world, number: int,
+                  lo: int, hi: int) -> tuple:
+    """Run the check for one chapter. Returns (statistics, trials)."""
+    chapter = world.chapters[number]
+    vanilla = vanilla_world.chapters[number] if vanilla_world else None
+    total = chapter.screen_count
+    hi = min(hi, total)
+    attr = rom[MINITILE_ATTR_TABLE: MINITILE_ATTR_TABLE + 256]
+    grid = _grid(rom, chapter)
+    start = game.start
+    start_grid = _grid(rom, world.chapters[1])[start]
+
     def solid(screen: int, cell: tuple) -> bool:
         return grid[screen][cell[0] * 16 + cell[1]] == TYPE_SOLID
 
-    game = Game(args.rom)
-    if not game.boot():
-        print("could not reach gameplay", file=sys.stderr)
-        return 2
-    game.env._backup()
-    start = game.screen()
+    def teleport(target: int, facing: str = "") -> bool:
+        """Reload the first screen of the game, point one of its nav bytes at
+        ``target`` (and the chapter byte at this chapter) and walk off that
+        edge, so the game itself loads the target.
 
-    def teleport(target: int) -> bool:
-        """Reload the start screen, point one of its nav bytes at ``target``
-        and walk off that edge, so the game itself loads the target."""
+        ``facing``: arrive walking this way if possible. A player standing
+        in column 15 who last walked right crosses to the right on the next
+        step whatever is pressed, so a trial should arrive facing the way it
+        is going to walk."""
         game.env._restore()
         if target == start:
-            return True
-        for d in DIRECTIONS:
+            return number == 1
+        for d in sorted(DIRECTIONS, key=lambda x: x != facing):
             exits, arrivals = exit_cells(d), arrival_cells(OPPOSITE[d])
             for i in range(2, len(exits) - 2):
-                if not solid(start, exits[i]) and not solid(target, arrivals[i]):
-                    game.place(*exits[i])
+                r, c = exits[i]
+                if start_grid[r * 16 + c] != TYPE_SOLID and not solid(target, arrivals[i]):
+                    game.place(r, c)
                     game.ram[NAV_RAM[d]] = target
+                    game.ram[RAM_CHAPTER] = number - 1
                     if not game.walk_off(d) or game.screen() != target:
                         return False
                     game.settle()
@@ -208,7 +210,7 @@ def main() -> int:
             clear = [i for i in usable if i not in into_wall]
             picks = into_wall[:3] + clear[:1] + clear[len(clear) // 2: len(clear) // 2 + 1]
             for i in dict.fromkeys(picks):
-                if not teleport(src):
+                if not teleport(src, d):
                     break
                 game.place(*exits[i])
                 crossed = game.walk_off(d)
@@ -223,17 +225,55 @@ def main() -> int:
                 if rewired:
                     stat[f"re-wired edge: {'as predicted' if good else 'MISMATCH'}"] += 1
                 trials.append(dict(
-                    src=src, direction=d, dst=dst, exit=list(exits[i]),
+                    chapter=number, src=src, direction=d, dst=dst, exit=list(exits[i]),
                     predicted=list(arrivals[i]), kind=kind, crossed=crossed,
                     screen=game.screen(), landed=list(landed), rewired=bool(rewired),
                 ))
+    return stat, trials
 
-    print(f"{args.rom}: chapter {CHAPTER}, screens {lo:#04x}-{hi - 1:#04x}")
-    for key, count in sorted(stat.items()):
-        print(f"  {count:5d}  {key}")
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--rom", required=True, help="ROM to run")
+    parser.add_argument("--vanilla", help="original ROM, to count re-wired edges")
+    parser.add_argument("--chapter", default="1", help="1-5 or 'all' (default: 1)")
+    parser.add_argument("--screens", default="", help="LO:HI screen range (default: all)")
+    parser.add_argument("--out", help="write per-trial results as JSON")
+    args = parser.parse_args()
+
+    try:
+        import nes_py  # noqa: F401
+    except ImportError:
+        print("nes-py is not installed:  pip install nes-py", file=sys.stderr)
+        return 2
+
+    rom = Path(args.rom).read_bytes()
+    world = load_rom(args.rom)
+    vanilla_world = load_rom(args.vanilla) if args.vanilla else None
+    numbers = sorted(world.chapters) if args.chapter == "all" else [int(args.chapter)]
+    lo, hi = 0, 1 << 16
+    if args.screens:
+        a, b = args.screens.split(":")
+        lo, hi = int(a, 0), int(b, 0)
+
+    game = Game(args.rom)
+    if not game.boot():
+        print("could not reach gameplay", file=sys.stderr)
+        return 2
+    game.env._backup()
+    game.start = game.screen()
+
+    bad = 0
+    trials = []
+    for number in numbers:
+        stat, rows = check_chapter(game, rom, world, vanilla_world, number, lo, hi)
+        trials.extend(rows)
+        print(f"{args.rom}: chapter {number}")
+        for key, count in sorted(stat.items()):
+            print(f"  {count:5d}  {key}")
+        bad += sum(count for key, count in stat.items() if "MISMATCH" in key or "DIFFERS" in key)
     if args.out:
         Path(args.out).write_text(json.dumps(trials))
-    bad = sum(count for key, count in stat.items() if "MISMATCH" in key)
     return 1 if bad else 0
 
 

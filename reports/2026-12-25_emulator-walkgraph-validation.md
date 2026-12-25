@@ -4,24 +4,26 @@
 **Purpose:** Check the model behind the `cohesive` randomizer against what the game engine actually does, on the original ROM and on randomized ROMs.
 **ROM:** `TMOS_ORIGINAL.nes`, md5 `b3236db14c87f375e5f24a5b9b79f071`
 **Emulator:** nes-py 9.0.1, driven from Python (frame stepping, controller input, RAM read/write)
-**Scope:** chapter 1 (131 screens), the only chapter reachable from a fresh boot
-**Reproduce:** `python util/check-edges-emulator.py --rom ROM.nes [--vanilla TMOS_ORIGINAL.nes]` reruns sections 1-3. Sections 4-7 were one-off scripts and are not in the repository.
+**Scope:** all five chapters for the collision map and screen-edge crossings (sections 1-3); chapter 1 for free play, walking, jumping and doors (sections 4-6)
+**Reproduce:** `python util/check-edges-emulator.py --rom ROM.nes --chapter all [--vanilla TMOS_ORIGINAL.nes]` reruns sections 1-3. Sections 4-6 were one-off scripts and are not in the repository.
 
 ---
 
 ## Method
 
-The game is booted to the first playable screen (`0x63`). To put the player
-on an arbitrary screen, the RAM copy of one of the current screen's nav bytes
-(`$B4-$B7`) is overwritten and the player is walked off that edge, so the
-target screen is loaded by the game's own transition code. The player is then
-placed on a chosen cell by writing `$0602` / `$0603` / `$0605`, input is held,
-and the result is read back from RAM (`$AB` screen, `$0605` cell,
-`$0500-$05BF` live map).
+The game is booted to the first playable screen (chapter 1, `0x63`). To put
+the player on an arbitrary screen, the RAM copy of one of the current
+screen's nav bytes (`$B4-$B7`) is overwritten and the player is walked off
+that edge, so the target screen is loaded by the game's own transition code.
+Writing the chapter number to `$82` at the same moment makes the engine load
+the screen from that chapter's table, which is how chapters 2-5 are reached.
+The player is then placed on a chosen cell by writing `$0602` / `$0603` /
+`$0605`, input is held, and the result is read back from RAM (`$AB` screen,
+`$0605` cell, `$0500-$05BF` live map).
 
-Screens whose Event byte opens a dialogue on entry freeze input for the
-harness and are skipped (16 of 131); 2 more could not be entered with the
-nav-poke trick.
+Not testable this way: screens whose Event byte opens a dialogue on entry
+(input freezes; 95 of 739) and 19 screens the nav-poke trick could not enter.
+625 screens were tested.
 
 ---
 
@@ -31,32 +33,58 @@ nav-poke trick.
 
 | Check | Result |
 |-------|--------|
-| Live map (`$0500`) equals the grid built from ROM, read right after entering | 113 of 113 screens |
-| Same, entering each screen from all four sides | 130 of 131 screens identical; on the 131st (`0x4E`) a door had opened (section 6) |
+| Live map (`$0500`) equals the grid built from ROM, read right after entering (all chapters) | 625 of 625 screens |
+| Chapter 1, entering each screen from all four sides | 130 of 131 screens identical; on the 131st (`0x4E`) a door had opened (section 6) |
 
 ### 2. Screen-edge crossings, original ROM
 
-| Check | Result |
-|-------|--------|
-| Arrival cell walkable: screen named by the nav byte loaded, player on the predicted cell | 488 of 488 |
-| Arrival cell solid: transition still happens, player placed inside the solid cell | 48 of 48 |
+For each screen and each side with a neighbour: up to two exit cells whose
+arrival cell is walkable and up to three whose arrival cell is solid.
 
-### 3. Screen-edge crossings, randomized ROM (seed 7, default settings)
+| Chapter | Screens tested | Arrival walkable: neighbour loaded, player on the predicted cell | Arrival solid: transition happens, player placed in the solid cell |
+|---------|----------------|------------------|----------------|
+| 1 | 113 | 488 of 488 | 48 of 48 |
+| 2 | 116 | 576 of 576 | 6 of 6 |
+| 3 | 114 | 450 of 450 | 36 of 36 |
+| 4 | 143 | 602 of 602 | 52 of 52 |
+| 5 | 139 | 620 of 620 | 61 of 61 |
+| **All** | **625** | **2,736 of 2,736** | **203 of 203** |
 
-| Check | Result |
-|-------|--------|
-| Arrival cell walkable: as predicted | 488 of 488 |
-| Arrival cell solid: as predicted | 54 of 54 |
-| Of those, crossings over an edge the randomizer re-wired: new neighbour loaded, player on the predicted cell | 173 of 173 |
-| Live map equals the ROM grid | 113 of 113 screens |
+### 3. Screen-edge crossings, randomized ROM (seed 2026, default settings)
 
-Reading the same ROM back from disk: the map data differs from the original
-in nav bytes only (597 bytes), and all five chapters have the original walk
+| Chapter | Arrival walkable: as predicted | Arrival solid: as predicted | Of those, over an edge the randomizer re-wired: new neighbour loaded, player on the predicted cell |
+|---------|-------------------|----------------|----------------|
+| 1 | 488 of 488 | 54 of 54 | 173 of 173 |
+| 2 | 576 of 576 | 6 of 6 | 339 of 339 |
+| 3 | 450 of 450 | 36 of 36 | 174 of 174 |
+| 4 | 602 of 602 | 52 of 52 | 187 of 187 |
+| 5 | 620 of 620 | 61 of 61 | 278 of 278 |
+| **All** | **2,736 of 2,736** | **209 of 209** | **1,151 of 1,151** |
+
+The live map equals the ROM grid on all 625 screens tested.
+
+Reading the same ROM back from disk: 634 bytes differ from the original, 605
+nav bytes and 29 shop prices. No other WorldScreen field changed, every shop
+sells the items it sold before, and all five chapters have the original walk
 signature with every node pinned.
+
+An earlier randomized ROM (seed 7) gave the same picture in chapter 1:
+488 of 488, 54 of 54, 173 of 173 re-wired.
+
+#### Two things the first run got wrong (harness, not model)
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| 4 "no transition" on chapter 2 screen `0x11` | the screen is its own left and up neighbour, so the screen number never changes; the player did wrap to the far side | a jump of the player's cell also counts as a crossing |
+| 1 crossing from a top-right corner went right instead of up | a player in column 15 who last walked right crosses right on the next step whatever is pressed (14 of 14 holding Up, 11 of 11 holding Down; after last walking left: 12 of 12 go the way pressed) | each trial now enters the screen walking the way it is going to test |
+
+The second one is engine behaviour and is recorded in
+`knowledge/systems/collision.md`. Both crossings are ordinary edges of the
+walk graph.
 
 ### 4. Free play
 
-Four runs of 150,000 frames with a random bounce walker on the original ROM.
+Four runs of 150,000 frames with a random bounce walker on the original ROM, chapter 1.
 
 | Check | Result |
 |-------|--------|
@@ -111,6 +139,6 @@ determined.
 
 ## Not covered
 
-* Chapters 2-5 (not reachable from a fresh boot with this harness).
-* Screens with an entry dialogue.
+* Screens with an entry dialogue (95) and 19 the harness could not enter.
+* Free play, walking into solids, jumping and doors in chapters 2-5.
 * A playthrough. Nothing here plays a seed to the end of a chapter.

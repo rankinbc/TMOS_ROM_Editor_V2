@@ -148,12 +148,32 @@ they can step (or jump) to any walkable cell next to them.
 
 | Check on the running game | Result |
 |---------------------------|--------|
-| Arrival cell walkable: landed on the predicted cell | 516 of 516 |
-| Arrival cell solid: transition happened anyway, player placed in the solid cell | 48 of 48 |
-| Transitions during 600,000 frames of random walking that went to the nav-byte neighbour at the predicted cell | 1,313 of 1,317 (the other 4: two respawns after dying, two crossings made mid-jump, where `$0605` follows the jump arc) |
+| Arrival cell walkable: landed on the predicted cell (all five chapters) | see the report; no mismatch |
+| Arrival cell solid: transition happened anyway, player placed in the solid cell (all five chapters) | see the report; no mismatch |
+| Transitions during 600,000 frames of random walking (chapter 1) that went to the nav-byte neighbour at the predicted cell | 1,313 of 1,317 (the other 4: two respawns after dying, two crossings made mid-jump, where `$0605` follows the jump arc) |
 
 (Screens whose Event byte opens a dialogue on entry freeze input and were left
 out of the automated checks.)
+
+### Column 15 and the facing direction
+
+A player standing in column 15 who last walked **right** crosses to the right
+neighbour on the next step, whatever direction is pressed: 14 of 14 trials
+holding Up and 11 of 11 holding Down, and the same again starting one row in
+(rows 2 and 10), so it is not a corner effect.
+After last walking left the same cells cross up or down as pressed (12 of 12).
+Both crossings are ordinary edge transitions to the predicted cell, so this
+changes which button gets you there, not where you can go. Not tested: the
+mirror cases (column 0 facing left, rows 1 and 11 facing up or down).
+Confidence: MEDIUM (observed with a player placed by RAM write; mechanism not
+read from the disassembly).
+
+### Reaching other chapters in an emulator
+
+`$82` holds the current chapter (0-based). Writing it just before a screen
+transition makes the engine load the target screen from that chapter's table;
+the live map then equals that chapter's ROM grid (512 of 512 screens checked in
+chapters 2-5). Confidence: HIGH.
 
 ---
 
@@ -164,4 +184,4 @@ out of the automated checks.)
 | What opens a shut dungeon door from inside the room | static reachability inside dungeons |
 | Effects of special terrain `$3 $5 $6 $7` | which item makes them safe |
 | Blocking entities (NPCs, boulders) from the ObjectSet | they can close a passage the grid shows as open |
-| Whether chapters 2-5 behave the same | all emulator checks were run in chapter 1 |
+| Jumps, doors and free play in chapters 2-5 | edge crossings and the collision map were checked in all five chapters; the jump, door and random-walk experiments were run in chapter 1 only |

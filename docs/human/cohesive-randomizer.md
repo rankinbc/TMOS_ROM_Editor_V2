@@ -70,13 +70,13 @@ A screen may only move to a position where:
 
 ## Checked on the real game
 
-The model was compared with the running game in an emulator
-(`reports/2026-12-25_emulator-walkgraph-validation.md`):
+The model was compared with the running game in an emulator, in all five
+chapters (`reports/2026-12-25_emulator-walkgraph-validation.md`):
 
 * the engine's live collision map equals the one built from ROM;
 * every screen-edge crossing tested lands on the predicted cell, on the
-  original ROM and on shuffled ROMs, including the re-wired edges;
-* walking into a solid cell is always refused.
+  original ROM and on a shuffled ROM, including every re-wired edge tested;
+* walking into a solid cell is always refused (chapter 1).
 
 ## How much moves, and how much it varies
 
@@ -118,7 +118,9 @@ does not do.
 * **No full playthrough has been done.** The guarantee is "equivalent to
   the original game's map", established by analysis and by emulator checks
   of the mechanics, not by playing a seed to the credits.
-* Emulator checks were run in chapter 1 only.
+* The emulator checks cover edge crossings and the collision map in all
+  five chapters; jumps, doors and free play were checked in chapter 1 only.
+  Screens that open a dialogue on entry could not be checked automatically.
 * Enemies and objects that block a path are not modelled. They stay on
   their screen, so they block the same screen as before, but a blocker that
   matters because of *where on the map* its screen sits is outside the
