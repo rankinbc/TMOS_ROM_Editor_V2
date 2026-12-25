@@ -1,0 +1,159 @@
+"""Engine-true walk graph: collision table, edge geometry, zones."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tmos_randomizer.io.rom_reader import load_rom
+from tmos_randomizer.logic.walkgraph import (
+    ALL_MODELS,
+    COLS,
+    LENIENT_MODEL,
+    MINITILE_ATTR_TABLE,
+    ROWS,
+    STRICT_MODEL,
+    TILE_TABLE,
+    TYPE_SOLID,
+    arrival_cells,
+    build_walk_graph,
+    collision_types,
+    exit_cells,
+    exit_position_cell,
+    is_stair_event,
+    screen_regions,
+)
+
+ROM_PATH = (
+    Path(__file__).parent.parent.parent.parent.parent / "rom-files" / "TMOS_ORIGINAL.nes"
+)
+
+pytestmark = pytest.mark.skipif(
+    not ROM_PATH.exists(), reason=f"ROM file not found at {ROM_PATH}"
+)
+
+
+@pytest.fixture(scope="module")
+def rom() -> bytes:
+    return ROM_PATH.read_bytes()
+
+
+@pytest.fixture(scope="module")
+def world():
+    return load_rom(ROM_PATH)
+
+
+def _render(rom, screen) -> list[str]:
+    types = collision_types(
+        rom, screen.top_tiles, screen.bottom_tiles, screen.datapointer
+    )
+    return [
+        "".join("#" if t == TYPE_SOLID else f"{t:X}" for t in types[r * COLS:(r + 1) * COLS])
+        for r in range(ROWS)
+    ]
+
+
+def test_table_offsets_are_bank4_anchors(rom):
+    # ROM truth anchors: bank 4 tile_collision_lookup at $825A reads
+    # `LDA $0500,Y / TAY / LDA $99FB,Y` then shifts the high nibble down.
+    code = 0x10010 + (0x825A - 0x8000)
+    assert rom[code:code + 3] == bytes([0x84, 0x3C, 0xA8])            # STY $3C / TAY
+    assert rom[code + 7:code + 10] == bytes([0xB9, 0xFB, 0x99])       # LDA $99FB,Y
+    assert rom[code + 12:code + 17] == bytes([0x4A, 0x4A, 0x4A, 0x4A, 0x60])
+    assert MINITILE_ATTR_TABLE == 0x11A0B
+    assert TILE_TABLE == 0x11B0B
+
+
+def test_edge_walk_deltas_match_engine(rom):
+    # Bank 5 $AD65: (mask, compare, delta) per direction. Right: at col F
+    # add $F1; left: at col 0 add $0F; down: at row B add $70 (-> row 2);
+    # up: at row 1 add $90 (-> row A).
+    code = 0x14010 + (0xAD65 - 0x8000)
+    blob = rom[code:code + 0x25]
+    assert blob[:3] == bytes([0xAD, 0x01, 0x06])          # LDA $0601 (direction)
+    assert bytes([0xA2, 0x0F, 0xA0, 0xF1]) in blob        # right
+    assert bytes([0xA2, 0x00, 0xA0, 0x0F]) in blob        # left
+    assert bytes([0xA2, 0xB0, 0xA0, 0x70]) in blob        # down
+    assert bytes([0xA2, 0x10, 0xA0, 0x90]) in blob        # up
+    assert exit_cells("down")[0][0] == 11 and arrival_cells("up")[0][0] == 2
+    assert exit_cells("up")[0][0] == 1 and arrival_cells("down")[0][0] == 10
+    assert exit_cells("right")[0][1] == 15 and arrival_cells("left")[0][1] == 0
+
+
+def test_exit_position_is_row_then_column():
+    assert exit_position_cell(0x57) == (5, 7)
+    assert exit_position_cell(0xB0) == (11, 0)
+
+
+def test_stair_event_is_bit6():
+    assert is_stair_event(0x40) and is_stair_event(0x47) and is_stair_event(0x62)
+    assert not is_stair_event(0x22) and not is_stair_event(0x00)
+
+
+def test_dungeon_door_is_walkable(rom, world):
+    # Ch1 0x4B: open dungeon door in the top wall (cols 6-9), which the old
+    # per-tile table read as solid wall.
+    rows = _render(rom, world.chapters[1].get_screen(0x4B))
+    assert rows[1] == "######CCCC######"
+    assert rows[3][6:10] == "0000"
+    # Ch1 0x4D: the same door, shut — door frame present, passage sealed.
+    shut = _render(rom, world.chapters[1].get_screen(0x4D))
+    assert shut[1] == "######CCCC######"
+    assert shut[2] == "#" * 16 and shut[3] == "#" * 16
+
+
+def test_stair_trigger_tiles_present_on_stair_screens(rom, world):
+    ch1 = world.chapters[1]
+    for idx in (0x2D, 0x4A):  # the documented Ch1 stairway pair
+        screen = ch1.get_screen(idx)
+        assert is_stair_event(screen.event)
+        assert screen_regions(rom, screen).stair_regions()
+
+
+def test_open_door_connects_both_ways(rom, world):
+    ch1 = world.chapters[1]
+    graph = build_walk_graph(ch1, rom, STRICT_MODEL)
+    succ = {n: {t[0] for t in ts} for n, ts in graph.walk_edges.items()}
+    up = {t for (s, _r), ts in succ.items() if s == 0x4B for t in ts}
+    down = {t for (s, _r), ts in succ.items() if s == 0x4D for t in ts}
+    assert 0x4D in up          # 0x4B walks up through its open door
+    assert 0x4B in down        # and 0x4D walks back down
+
+
+def test_row_zero_is_never_a_region(rom, world):
+    for chapter in world:
+        for screen in chapter:
+            reg = screen_regions(rom, screen, LENIENT_MODEL)
+            assert all(reg.at(0, c) == -1 for c in range(COLS))
+
+
+def test_lenient_model_reaches_at_least_strict(rom, world):
+    for chapter in world:
+        strict = build_walk_graph(chapter, rom, STRICT_MODEL)
+        lenient = build_walk_graph(chapter, rom, LENIENT_MODEL)
+        s = {n[0] for n in strict.reachable_from(strict.start_nodes(chapter))}
+        l = {n[0] for n in lenient.reachable_from(lenient.start_nodes(chapter))}
+        assert s <= l
+        assert len(s) > 20, f"ch{chapter.chapter_num}: start area implausibly small"
+
+
+def test_sixteen_terrain_models():
+    assert len(ALL_MODELS) == 16
+    assert ALL_MODELS[0] is STRICT_MODEL and ALL_MODELS[-1] is LENIENT_MODEL
+
+
+def test_zones_cover_every_node(rom, world):
+    chapter = world.chapters[2]
+    graph = build_walk_graph(chapter, rom, STRICT_MODEL)
+    zones = graph.strongly_connected()
+    assert set(zones) == set(graph.nodes())
+    # A cut screen never shares a zone with anything else.
+    cut = {0x09}
+    cut_zones = graph.strongly_connected(skip_screens=cut)
+    members: dict = {}
+    for node, zone in cut_zones.items():
+        members.setdefault(zone, set()).add(node)
+    for node, zone in cut_zones.items():
+        if node[0] in cut:
+            assert members[zone] == {node}

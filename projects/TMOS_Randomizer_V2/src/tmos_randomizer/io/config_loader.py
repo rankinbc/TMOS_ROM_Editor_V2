@@ -33,7 +33,7 @@ class GeneralConfig:
     seed: int = 0
     chapters: List[int] = field(default_factory=lambda: [1, 2, 3, 4, 5])
     mode: str = "shuffle"
-    strategy: str = "organic"
+    strategy: str = "cohesive"
 
 
 @dataclass
@@ -257,6 +257,18 @@ class RepairConfig:
 
 
 @dataclass
+class CohesiveConfig:
+    """Cohesive-strategy settings.
+
+    ``match_look`` keeps a swap inside one palette/area so biomes never mix.
+    ``intensity`` (0-1) is the share of interchangeable screen groups that
+    get shuffled; 1.0 shuffles every group.
+    """
+    match_look: bool = True
+    intensity: float = 1.0
+
+
+@dataclass
 class RandomizerConfig:
     """Complete randomizer configuration."""
     general: GeneralConfig = field(default_factory=GeneralConfig)
@@ -269,6 +281,7 @@ class RandomizerConfig:
     difficulty: DifficultyConfig = field(default_factory=DifficultyConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
     repair: RepairConfig = field(default_factory=RepairConfig)
+    cohesive: CohesiveConfig = field(default_factory=CohesiveConfig)
 
     # Raw YAML data for custom access
     _raw: Dict[str, Any] = field(default_factory=dict, repr=False)
@@ -431,7 +444,7 @@ def _parse_config(raw: Dict[str, Any]) -> RandomizerConfig:
             seed=g.get("seed", 0),
             chapters=g.get("chapters", [1, 2, 3, 4, 5]),
             mode=g.get("mode", "shuffle"),
-            strategy=g.get("strategy", "organic"),
+            strategy=g.get("strategy", "cohesive"),
         )
 
     # Shuffling (per-section)
@@ -583,6 +596,14 @@ def _parse_config(raw: Dict[str, Any]) -> RandomizerConfig:
             max_iterations=int(r.get("max_iterations", 5000)),
             time_ms_per_chapter=int(r.get("time_ms_per_chapter", 30000)),
             max_retries=int(r.get("max_retries", 2)),
+        )
+
+    # Cohesive strategy
+    if "cohesive" in raw:
+        c = raw["cohesive"] or {}
+        config.cohesive = CohesiveConfig(
+            match_look=bool(c.get("match_look", True)),
+            intensity=max(0.0, min(1.0, float(c.get("intensity", 1.0)))),
         )
 
     return config

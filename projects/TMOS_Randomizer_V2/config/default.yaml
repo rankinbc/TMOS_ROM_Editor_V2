@@ -21,11 +21,23 @@ general:
   mode: "shuffle"
 
   # Randomization strategy — which algorithm to use.
-  # "organic" = preserve real section shapes from the ROM, shuffle content
-  #             with edge-aware placement. Enforces PAST/PRESENT isolation
-  #             and walkable-edge alignment by construction.
-  # "classic" = the six-phase abstract-shape pipeline (blob/linear shapes).
-  strategy: "organic"
+  # "cohesive" = (default) screens trade places only with screens that have
+  #              identical walkable edges and lie in the same gate-free zone.
+  #              No screen is ever altered, and the result is proven against
+  #              the engine's own collision data: cohesive and finishable.
+  # "organic"  = experimental: shuffles freely inside real section shapes and
+  #              swaps tilesets to force edges to line up. More chaotic, not
+  #              guaranteed finishable.
+  # "classic"  = the six-phase abstract-shape pipeline (blob/linear shapes).
+  strategy: "cohesive"
+
+# ==============================================================================
+# COHESIVE STRATEGY
+# ==============================================================================
+
+cohesive:
+  match_look: true          # only swap screens sharing palette + area
+  intensity: 1.0            # 0-1: share of interchangeable groups shuffled
 
 # ==============================================================================
 # SECTION STRUCTURE
