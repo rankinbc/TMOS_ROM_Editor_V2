@@ -86,9 +86,8 @@ chapters (`reports/2026-12-25_emulator-walkgraph-validation.md`):
   original ROM and on a shuffled ROM, including every re-wired edge tested;
 * walking into a solid cell is always refused (chapter 1);
 * every path the model says is open across a screen could be walked in the
-  game (1,904 side-to-side walks on the original ROM and again on a
-  shuffled one, 860 of those leaving over a re-wired edge), going around
-  the objects and enemies in the way;
+  game (1,904 side-to-side walks on the original ROM and again on two
+  shuffled ones), going around the objects and enemies in the way;
 * 400,000 frames of random play on a shuffled ROM produced no unexpected
   screen transition.
 

@@ -186,6 +186,21 @@ something, 0 not walkable. 860 of the 1,842 first-time walks left over an
 edge the randomizer re-wired (516 distinct re-wired edges), and each arrived
 on the new neighbour.
 
+**ROM of the final code** (seed 3000, 96 walk models), walked with the
+committed utility `util/check-paths-emulator.py --chapter N`:
+
+| Chapter | Pairs walked | Straight along the grid path | After going around something | No way through | Wrong screen |
+|---------|--------------|------------------------------|------------------------------|----------------|--------------|
+| 1 | 338 | 324 | 14 | 0 | 0 |
+| 2 | 502 | 497 | 5 | 0 | 0 |
+| 3 | 294 | 280 | 14 | 0 | 0 |
+| 4 | 414 | 410 | 4 | 0 | 0 |
+| 5 | 356 | 353 | 3 | 0 | 0 |
+| **All** | **1,904** | **1,864** | **40** | **0** | **0** |
+
+20 pairs lie on screens the harness could not enter and 430 pairs have no
+path over plain ground in the grid; those were not walked.
+
 **The edge rule this test uncovered.** The first version failed on almost
 every path, because the player crossed one step earlier than the model said.
 Frame logs show the crossing happens as the player steps *into* the outermost
