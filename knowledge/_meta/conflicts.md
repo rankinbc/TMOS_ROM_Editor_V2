@@ -1,6 +1,6 @@
 # Data Conflicts Log
 
-**Last Updated**: 2026-01-24
+**Last Updated**: 2026-12-25
 
 ---
 
@@ -56,6 +56,68 @@ This document tracks conflicts between data sources. Conflicts should be resolve
 - TMOS_Romhack3 value of 471 is correct
 - TMOS-Rom-Editor-2 may have counted both banks separately (471 + 469 = 940)
 - Using 471 as authoritative count
+
+---
+
+### CONFLICT-002: Collision Granularity (tile vs mini-tile)
+
+**Status**: RESOLVED
+**Resolution Date**: 2026-12-25
+
+| Source | Claim |
+|--------|-------|
+| `enums/tiles.md`, `systems/randomization-strategy.md` Part 2, `validation/tiles/categories.py` | Collision is a property of the 32 px tile (hand-made walkable / collidable / hazard lists) |
+| RETMOS disassembly, bank 4 `$825A` | Collision is the high nibble of the per-mini-tile attribute byte at `$99FB`, looked up per 16 px cell from the live map at `$0500` |
+
+**Resolution**:
+- The disassembly is correct. Verified on the running game: the ROM-derived
+  16 x 12 grid equals the live map on 130 of 131 chapter 1 screens (the
+  131st had an opened door), and 4,716 of 4,716 attempts to walk into a
+  solid cell were refused.
+- The tile-level lists read every dungeon doorway as solid, which is why
+  reachability built on them was wrong.
+- Authoritative description: [../systems/collision.md](../systems/collision.md).
+
+---
+
+### CONFLICT-003: Position Byte Nibble Order
+
+**Status**: RESOLVED
+**Resolution Date**: 2026-12-25
+
+| Source | Claim |
+|--------|-------|
+| RETMOS label on bank 4 `$826B`, `docs/randomizer_handoff.md` | `$0605` / ExitPosition: high nibble = X column, low nibble = Y row |
+| The code at `$826B` itself (`AND #$F0 / ORA #$08 -> $0602` = Y) and the emulator | high nibble = **row**, low nibble = **column** |
+
+**Resolution**:
+- High nibble is the row. In the emulator the player starts chapter 1 at
+  `$0605 = $57` standing in row 5, column 7; walking down increases the
+  high nibble.
+- `strategies/organic/exitpos.py::_exit_to_tile` still uses the transposed
+  order. It is not used by the default (cohesive) strategy; left as is and
+  noted here.
+
+---
+
+### CONFLICT-004: Where a Chapter Starts
+
+**Status**: RESOLVED
+**Resolution Date**: 2026-12-25
+
+| Source | Value | What it is |
+|--------|-------|------------|
+| `core/constants.py` `CHAPTER_START_SCREENS` | `(4, 9, 14, 19, 24)` | warp data `$BB1F` record 0 (password system) |
+| `core/constants.py` `CHAPTER_RESPAWN_SCREENS`, bank 4 table `$8136` (file `0x10146`) | `(0x63, 0x09, 0x01, 0x26, 0x20)` | screen the player is dropped on at chapter start and after dying |
+
+**Resolution**:
+- Both constants are real, but only the second is where the player starts
+  walking: the emulator drops the player on screen `0x63` at the start of
+  chapter 1 and again after dying.
+- `logic/progression.py` starts its reachability search from
+  `CHAPTER_START_SCREENS`, which is the wrong one for that purpose. It is
+  only used by the older strategies and was not changed; the cohesive
+  strategy starts from `CHAPTER_RESPAWN_SCREENS`.
 
 ---
 

@@ -177,8 +177,10 @@ class ShopRandomizationConfig:
     """
     enabled: bool = True
 
-    # Inventory settings
-    randomize_items: bool = True
+    # Inventory settings. Off by default: the shuffle moves items between
+    # shops of different chapters and nothing proves each chapter still
+    # sells what it needs.
+    randomize_items: bool = False
     preserve_shop_types: bool = True  # Keep general vs magic distinction
 
     # Price settings
@@ -556,7 +558,7 @@ def _parse_config(raw: Dict[str, Any]) -> RandomizerConfig:
         sr = d.get("shop_randomization", {})
         shop_config = ShopRandomizationConfig(
             enabled=sr.get("enabled", True),
-            randomize_items=sr.get("randomize_items", True),
+            randomize_items=sr.get("randomize_items", False),
             preserve_shop_types=sr.get("preserve_shop_types", True),
             randomize_prices=sr.get("randomize_prices", True),
             price_variance=sr.get("price_variance", 0.25),

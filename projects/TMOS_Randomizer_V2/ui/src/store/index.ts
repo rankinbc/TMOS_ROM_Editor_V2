@@ -415,7 +415,7 @@ interface RandomizerState {
 
 function getDefaultSettings(): RandomizerSettings {
   return {
-    strategy: 'organic',
+    strategy: 'cohesive',
     preset: 'standard',
     shuffle_overworld: true,
     shuffle_towns: true,
@@ -423,7 +423,7 @@ function getDefaultSettings(): RandomizerSettings {
     randomize_mazes: false,
     shop_randomization: {
       enabled: true,
-      randomize_items: true,
+      randomize_items: false,
       randomize_prices: true,
       price_variance: 0.25,
       randomize_magic_prices: false,
@@ -753,7 +753,7 @@ export const useRandomizerStore = create<RandomizerState>((set, get) => ({
     try {
       // Build config from current settings
       const config: Record<string, unknown> = {
-        strategy: state.settings.strategy ?? 'organic',
+        strategy: state.settings.strategy ?? 'cohesive',
         shuffling: {
           overworld: state.settings.shuffle_overworld,
           towns: state.settings.shuffle_towns,
@@ -769,7 +769,7 @@ export const useRandomizerStore = create<RandomizerState>((set, get) => ({
         },
         shop_randomization: {
           enabled: state.settings.shop_randomization?.enabled ?? true,
-          randomize_items: state.settings.shop_randomization?.randomize_items ?? true,
+          randomize_items: state.settings.shop_randomization?.randomize_items ?? false,
           randomize_prices: state.settings.shop_randomization?.randomize_prices ?? true,
           price_variance: state.settings.shop_randomization?.price_variance ?? 0.25,
           randomize_magic_prices: state.settings.shop_randomization?.randomize_magic_prices ?? false,

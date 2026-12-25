@@ -57,8 +57,14 @@ def rom() -> bytes:
 
 def test_registered_and_default():
     assert "cohesive" in list_strategies()
-    assert get_default_config().general.strategy == "cohesive"
+    cfg = get_default_config()
+    assert cfg.general.strategy == "cohesive"
     assert get_strategy("cohesive").name == "cohesive"
+    # Safe defaults: tidy seams, nothing changes area, shops keep their stock.
+    assert cfg.cohesive.seam_tolerance == 0
+    assert cfg.cohesive.cross_zone is False
+    assert cfg.cohesive.match_look is True
+    assert cfg.difficulty.shop_randomization.randomize_items is False
 
 
 def test_vanilla_verifies_against_itself(rom):
@@ -484,6 +490,31 @@ def test_end_to_end_rom(tmp_path, rom):
     for chapter in shuffled:
         orig = vanilla.chapters[chapter.chapter_num]
         analysis = analyze_chapter(orig, rom)
-        baseline = walk_signature(orig, analysis, rom)
+        baseline = walk_signature(orig, analysis, fillers=set(), every_node=True)
         assert verify_chapter(chapter, written, baseline, analysis.cuts) == []
         assert len(ALL_MODELS) == len(baseline)
+
+
+def test_default_config_rom_is_equivalent_to_vanilla(tmp_path, rom):
+    """The ROM a user gets with no options at all: read back from disk, the
+    map data differs from vanilla in nav bytes only and every chapter still
+    has the vanilla walk signature with every node pinned."""
+    randomizer = Randomizer(get_default_config())
+    out = tmp_path / "default.nes"
+    result = randomizer.apply(ROM_PATH, out, randomizer.create_plan(20261225))
+    assert result.success, result.errors
+    written = out.read_bytes()
+    vanilla, shuffled = load_rom(ROM_PATH), load_rom(out)
+    moved = 0
+    for chapter in shuffled:
+        orig = vanilla.chapters[chapter.chapter_num]
+        for screen in chapter:
+            before = orig.get_screen(screen.relative_index).to_bytes()
+            after = screen.to_bytes()
+            changed = [i for i in range(16) if before[i] != after[i]]
+            assert set(changed) <= {4, 5, 6, 7}, (screen.relative_index, changed)
+            moved += bool(changed)
+        analysis = analyze_chapter(orig, rom)
+        baseline = walk_signature(orig, analysis, fillers=set(), every_node=True)
+        assert verify_chapter(chapter, written, baseline, analysis.cuts) == []
+    assert moved > 200

@@ -32,13 +32,17 @@ router = APIRouter()
 async def get_strategies():
     """List registered randomization strategies, in display order.
 
-    Built-in strategies come first (classic, organic), then adapters for
-    strategies imported from the TMOS Strategy Lab (prefixed ``lab_``).
+    Built-in strategies come first — the default (cohesive) at the top —
+    then adapters for strategies imported from the TMOS Strategy Lab
+    (prefixed ``lab_``).
     """
     from ...strategies import get_strategy, list_strategies
 
     names = list_strategies()
-    builtins = [n for n in names if not n.startswith("lab_")]
+    builtins = sorted(
+        (n for n in names if not n.startswith("lab_")),
+        key=lambda n: n != "cohesive",
+    )
     lab_adapted = [n for n in names if n.startswith("lab_")]
 
     def describe(name: str) -> dict:

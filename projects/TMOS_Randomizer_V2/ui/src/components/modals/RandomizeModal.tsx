@@ -50,7 +50,7 @@ export function RandomizeModal() {
 
   const shopSettings = settings.shop_randomization ?? {
     enabled: true,
-    randomize_items: true,
+    randomize_items: false,
     randomize_prices: true,
     price_variance: 0.25,
     randomize_magic_prices: false,
@@ -67,7 +67,7 @@ export function RandomizeModal() {
   const setEnemySettings = (patch: Partial<typeof enemySettings>) =>
     setSettings({ enemy_randomization: { ...enemySettings, ...patch } });
 
-  const activeStrategy = settings.strategy ?? 'organic';
+  const activeStrategy = settings.strategy ?? 'cohesive';
   const activeStrategyInfo = strategies.find((s) => s.name === activeStrategy);
 
   const handleRandomize = async () => {
@@ -142,8 +142,9 @@ export function RandomizeModal() {
             >
               {strategies.length === 0 && (
                 <>
-                  <option value="organic">Organic</option>
-                  <option value="classic">Classic</option>
+                  <option value="cohesive">cohesive</option>
+                  <option value="organic">organic</option>
+                  <option value="classic">classic</option>
                 </>
               )}
               {strategies.map((s) => (

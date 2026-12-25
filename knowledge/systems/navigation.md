@@ -25,6 +25,10 @@ Each WorldScreen has 4 directional pointers (bytes 4-7):
 
 ---
 
+> **Where the player lands** when walking off an edge (row 11 -> row 2,
+> row 1 -> row 10, no collision test on arrival) is documented in
+> [collision.md](collision.md), section 6.
+
 ## Special Navigation Values
 
 | Value | Meaning | Behavior |

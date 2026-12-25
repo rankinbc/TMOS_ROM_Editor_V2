@@ -271,7 +271,11 @@ difficulty:
   # (nothing added or removed) and optionally jitters prices.
   shop_randomization:
     enabled: true
-    randomize_items: true       # shuffle slot pairs between shops
+    # Off by default: shuffling moves items between shops in DIFFERENT
+    # chapters (HORN, GORTRAT BREAD and RING are each sold in only one to
+    # three shops) and nothing checks that a chapter still sells what its
+    # quests need. Turn on for more variety at your own risk.
+    randomize_items: false      # shuffle slot pairs between shops
     randomize_prices: true
     price_variance: 0.25        # +/- fraction applied to each price
     price_multiplier: 1.0       # global scale (also see shop_price_multiplier)

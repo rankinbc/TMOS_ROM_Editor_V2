@@ -147,7 +147,7 @@ Tile bytes: [TopLeft] [TopRight] [BottomLeft] [BottomRight]
 | Count | ~320 |
 | Format | 4 CHR tile indices (graphics only) |
 
-**Note**: Collision data is NOT stored in MiniTile data. Collision is determined at the Tile level, likely hardcoded in game assembly.
+**Correction (2026-12-25)**: collision IS stored per mini-tile — the high nibble of the mini-tile attribute byte at bank 4 `$99FB` (file `0x11A0B`) is the movement type, and the engine tests 16 px cells, not 32 px tiles. See [../systems/collision.md](../systems/collision.md). The three-category table above is a hand-made approximation at tile level; it reads every dungeon doorway as solid and must not be used for reachability. (Resolved as CONFLICT-002 in `_meta/conflicts.md`.)
 
 ---
 

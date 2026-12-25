@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+### Map randomization: new default strategy `cohesive`
+
+The previous default (`organic`) decided what is walkable from a hand-made
+per-tile list that reads every dungeon doorway as solid, changed tilesets to
+force edges to line up, still joined wall to wall, and took about 95 s per
+seed. It is still registered, but no longer the default.
+
+- **`strategies/cohesive/`** (new, default): screens trade map positions
+  only. Tiles, objects, content and screen numbers are never changed; only
+  the four nav bytes are written. A layout is accepted only if (a) every
+  part of every screen is in the same zone as in the original game and the
+  links between zones are identical, under all 32 walk models, and (b) every
+  new seam lines up cell for cell. The finished layout is re-verified from
+  scratch; a chapter that fails falls back to a simpler generator and then
+  to vanilla, and no ROM is written unless every chapter verified.
+  About 2.5 s per seed; about 180 of 739 screens change place.
+- **`logic/walkgraph.py`** (new): walk graph built from the engine's own
+  collision data (mini-tile attribute table, bank 4 `$99FB`) on the 16 x 12
+  cell grid, with the engine's edge-walk geometry, stairways, warps,
+  building doors, jumps (two cells, landing cell only) and arrivals inside
+  a solid cell.
+- **Screens stay on their own map and in their own era** (present / past),
+  and keep their look (area type + palette) unless `match_look` is off.
+- **Config**: `strategy: "cohesive"` and a `cohesive:` section
+  (`match_look`, `intensity`, `method`, `seam_tolerance`, `cross_zone`).
+  The UI now defaults to `cohesive` and lists it first.
+- **Shops**: `shop_randomization.randomize_items` now defaults to **off**
+  (config, loader and UI). The shuffle moves items between shops of
+  different chapters and nothing checks that each chapter still sells what
+  it needs. Price variation is unchanged.
+- **Checked against the running game** with `util/check-edges-emulator.py`
+  (needs `nes-py`); results in
+  `reports/2026-12-25_emulator-walkgraph-validation.md`.
+- **Tests**: `tests/test_logic/test_walkgraph.py` (15) and
+  `tests/test_strategies/test_cohesive.py` (28), including a test that adds
+  random connections inside screens to the vanilla and the shuffled graph
+  and requires identical reachability from every node.
+- Docs: `docs/human/cohesive-randomizer.md`,
+  `knowledge/systems/collision.md`.
+
 ### Critical fixes
 
 - **Disabled latent ROM-corruption path in shop randomization.** `ShopInventory.to_rom_bytes()`, `ROMWriter.write_shop_inventory()`, `write_chapter_shops()`, `write_all_shops()`, `patch_rom(..., shop_data=...)`, and the entire `logic.shop_randomization` module now raise `NotImplementedError` / `ImportError`. The target table at file offset `0xD544` is actually the **inventory cap table** (Bank 3 `$9534`), not a shop slot table. Writing 4-byte `[item_id, qty, price_lo, price_hi]` records there would have corrupted both the inventory caps and the adjacent `inv_pickup_handler` 6502 code. The shop-randomization pipeline was dormant in all active code paths (not wired into `randomizer.py`, `main.py`, `api/server.py`, or `phase7_content.py`), so no released ROM was affected, but the methods were callable by downstream scripts.

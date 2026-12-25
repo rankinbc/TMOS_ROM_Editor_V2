@@ -10,7 +10,7 @@ Active development. Alpha.
 
 ### What works
 
-- Map randomization (world layout, section shaping, connections, navigation).
+- Map randomization. The default strategy, `cohesive`, moves screens to new map positions without altering them and only writes a layout it has shown to be equivalent to the original game's map (same areas, same gates, every seam lined up). See [`docs/human/cohesive-randomizer.md`](../../docs/human/cohesive-randomizer.md). The older `organic` / `classic` strategies (world layout, section shaping, connections) remain selectable but are not verified this way.
 - Encounter randomization (groups, lineups, per-enemy stats).
 - Player stat editing (HP, sword/rod indices, damage curves).
 - Inventory cap editing (8 slots at file `0xD544`; raise BREAD cap 10 → 99 etc).

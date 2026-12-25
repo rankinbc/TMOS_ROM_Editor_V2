@@ -1,8 +1,18 @@
 # Randomization Strategy
 
-**Last Updated**: 2026-01-24
+**Last Updated**: 2026-12-25
 **Status**: Comprehensive strategy document (consolidated from multiple sources)
 **Purpose**: Master reference for TMOS map randomization implementation
+
+> **2026-12-25 — read this first.** The randomizer's default strategy is now
+> `cohesive` (see [docs/human/cohesive-randomizer.md](../../docs/human/cohesive-randomizer.md)).
+> It does not use Part 1 and Part 2 below: edge compatibility and collision
+> are taken from the engine's own per-cell data, described in
+> [collision.md](collision.md). The three-category tile lists in Part 2 are a
+> tile-level approximation that reads dungeon doorways as solid
+> (`_meta/conflicts.md`, CONFLICT-002) — keep them for the tile names, not
+> for reachability. Parts 3-6 (navigation values, DataPointer/ObjectSet,
+> stairways, chapter-relative indexing) still apply.
 
 ---
 
