@@ -26,6 +26,10 @@ still point at the right place.
 Think of the map as a jigsaw: the pieces are lifted and put back in
 different places, but only where they fit.
 
+With the default configuration the only other change in the ROM is shop
+prices (each within 25% of the original). Every shop sells what it sold
+before.
+
 ## How "finishable" is established
 
 1. **The same collision data the game uses.** Each screen is turned into a
@@ -34,9 +38,11 @@ different places, but only where they fit.
    tiles.
 2. **A walk graph.** Each walled-off part of a screen is a node; walking off
    a screen edge, taking a stairway or a warp is an edge. Areas the player
-   can roam freely in both directions form a *zone*. Screens with an event
-   (a gate, a boss, a story trigger) are never moved and always separate
-   zones.
+   can roam freely in both directions form a *zone*. Screens with a story
+   event (a gate, a boss, a scripted encounter) are never moved and always
+   separate zones. A stairway, or a hidden building that appears when the
+   Oprin magic is used, does not count: those screens are ordinary pieces
+   and take their stairway or building with them.
 3. **The rule.** After the shuffle, every part of every screen must be in
    the same zone as before, and the links between zones must be the same.
    When that holds, any route that existed in the original exists in the
