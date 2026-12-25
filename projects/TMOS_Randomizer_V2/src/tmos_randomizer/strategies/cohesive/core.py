@@ -141,7 +141,7 @@ def _all_regions(
 ) -> Dict[WalkModel, Dict[int, ScreenRegions]]:
     """Per-model region maps, sharing work between models that agree on a
     screen (most screens contain no special terrain at all)."""
-    cache: Dict[Tuple[Tuple[int, ...], FrozenSet[int], bool], ScreenRegions] = {}
+    cache: Dict[Tuple[Tuple[int, ...], FrozenSet[int], bool, bool], ScreenRegions] = {}
     out: Dict[WalkModel, Dict[int, ScreenRegions]] = {m: {} for m in ALL_MODELS}
     for screen in chapter:
         types = collision_types(
@@ -149,10 +149,12 @@ def _all_regions(
         )
         present = frozenset(types)
         for model in ALL_MODELS:
-            key = (types, model.extra & present, model.edge_rows)
+            key = (types, model.extra & present, model.edge_rows, model.jumps)
             reg = cache.get(key)
             if reg is None:
-                reg = _regions_from_types(types, model.free_types, model.edge_rows)
+                reg = _regions_from_types(
+                    types, model.free_types, model.edge_rows, model.jumps
+                )
                 cache[key] = reg
             out[model][screen.relative_index] = reg
     return out

@@ -135,11 +135,16 @@ class WalkModel:
                   to the neighbour at once (emulator, 2026-12-25), so a
                   player never walks sideways along them. ``True`` is the
                   older, more generous reading, kept as a second opinion.
+    ``jumps``     whether a jump over a single cell joins two areas. It
+                  does where measured (chapter 1, emulator); ``False`` is
+                  the reading where it does not, kept because the jump was
+                  not measured in the other chapters.
     """
 
     extra: FrozenSet[int] = frozenset()
     embedded: bool = False
     edge_rows: bool = True
+    jumps: bool = True
 
     @property
     def free_types(self) -> FrozenSet[int]:
@@ -154,17 +159,21 @@ class WalkModel:
             base
             + ("~embedded" if self.embedded else "")
             + ("" if self.edge_rows else "~triggerrows")
+            + ("" if self.jumps else "~nojump")
         )
 
 
 #: Every combination of optional terrain, with and without embedded
-#: landings, with the top and bottom rows read either way. A layout that
+#: landings, under three readings of movement (see below). A layout that
 #: preserves the walk graph under ALL of them preserves it no matter which
 #: specials are really passable, which item unlocks them, or how the engine
 #: treats a blocked arrival cell.
 ALL_MODELS: Tuple[WalkModel, ...] = tuple(
-    WalkModel(frozenset(combo), embedded, edge_rows)
-    for edge_rows in (True, False)
+    WalkModel(frozenset(combo), embedded, edge_rows, jumps)
+    # (edge rows walkable, jumps) is the first reading; (trigger rows,
+    # jumps) is what the emulator shows; (trigger rows, no jumps) is the
+    # finest: the fewest connections inside a screen.
+    for edge_rows, jumps in ((True, True), (False, True), (False, False))
     for embedded in (False, True)
     for n in range(len(OPTIONAL_TYPES) + 1)
     for combo in combinations(OPTIONAL_TYPES, n)
@@ -276,6 +285,8 @@ class ScreenRegions:
     count: int
     #: False when rows 1 and 11 only trigger the crossing (WalkModel.edge_rows)
     edge_rows: bool = True
+    #: False when a jump does not join areas (WalkModel.jumps)
+    jumps: bool = True
 
     def at(self, row: int, col: int) -> int:
         return self.region[row * COLS + col]
@@ -312,12 +323,16 @@ _REACH: Tuple[Tuple[int, int], ...] = (
 
 
 def _regions_from_types(
-    types: Sequence[int], free: FrozenSet[int], edge_rows: bool = True
+    types: Sequence[int],
+    free: FrozenSet[int],
+    edge_rows: bool = True,
+    jumps: bool = True,
 ) -> ScreenRegions:
     region = [-1] * _CELLS
     count = 0
     # Row 0 is never entered by walking (see module docstring).
     top, bottom = (1, ROWS) if edge_rows else (2, ROWS - 1)
+    reach = _REACH if jumps else _REACH[:4]
     for start in range(top * COLS, bottom * COLS):
         if region[start] != -1 or types[start] not in free:
             continue
@@ -326,7 +341,7 @@ def _regions_from_types(
         while stack:
             cell = stack.pop()
             r, c = divmod(cell, COLS)
-            for dr, dc in _REACH:
+            for dr, dc in reach:
                 nr, nc = r + dr, c + dc
                 if not (top <= nr < bottom and 0 <= nc < COLS):
                     continue
@@ -346,7 +361,7 @@ def _regions_from_types(
                 cell = row * COLS + c
                 if types[cell] not in free:
                     continue
-                for src in (inner, behind):
+                for src in ((inner, behind) if jumps else (inner,)):
                     rid = region[src * COLS + c]
                     if rid != -1:
                         region[cell] = rid
@@ -355,7 +370,8 @@ def _regions_from_types(
                     region[cell] = count
                     count += 1
     return ScreenRegions(
-        types=tuple(types), region=region, count=count, edge_rows=edge_rows
+        types=tuple(types), region=region, count=count,
+        edge_rows=edge_rows, jumps=jumps,
     )
 
 
@@ -371,7 +387,7 @@ def landing_regions(
     if not embedded:
         return ()
     out: List[int] = []
-    for dr, dc in _REACH:
+    for dr, dc in (_REACH if reg.jumps else _REACH[:4]):
         r, c = row + dr, col + dc
         if 1 <= r < ROWS and 0 <= c < COLS:
             near = reg.at(r, c)
@@ -388,7 +404,9 @@ def screen_regions(
     types = collision_types(
         rom_data, screen.top_tiles, screen.bottom_tiles, screen.datapointer
     )
-    return _regions_from_types(types, model.free_types, model.edge_rows)
+    return _regions_from_types(
+        types, model.free_types, model.edge_rows, model.jumps
+    )
 
 
 # ---------------------------------------------------------------------------

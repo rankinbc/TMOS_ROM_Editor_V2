@@ -13,19 +13,20 @@ seed. It is still registered, but no longer the default.
   only. Tiles, objects, content and screen numbers are never changed; only
   the four nav bytes are written. A layout is accepted only if (a) every
   part of every screen is in the same zone as in the original game and the
-  links between zones are identical, under all 64 walk models, and (b) every
+  links between zones are identical, under all 96 walk models, and (b) every
   new seam lines up cell for cell. The finished layout is re-verified from
   scratch; a chapter that fails falls back to a simpler generator and then
   to vanilla, and no ROM is written unless every chapter verified.
-  About 5 s per seed; 180 of 739 screens change place.
+  About 6 s per seed; 179 of 739 screens change place.
 - **`logic/walkgraph.py`** (new): walk graph built from the engine's own
   collision data (mini-tile attribute table, bank 4 `$99FB`) on the 16 x 12
   cell grid, with the engine's edge-walk geometry, stairways, warps,
   building doors, jumps (two cells, landing cell only), arrivals inside a
   solid cell, and the top and bottom rows as crossing triggers (stepping
-  into row 1 or 11 crosses at once; nobody walks along them). 64 walk
-  models: 16 special-terrain subsets x embedded landings on/off x edge rows
-  read either way.
+  into row 1 or 11 crosses at once; nobody walks along them). 96 walk
+  models: 16 special-terrain subsets x embedded landings on/off x three
+  readings of movement (edge rows walkable; edge rows as triggers; edge rows
+  as triggers and no jumping over obstacles).
 - **Screens stay on their own map and in their own era** (present / past),
   and keep their look (area type + palette) unless `match_look` is off.
 - **Config**: `strategy: "cohesive"` and a `cohesive:` section
@@ -40,7 +41,7 @@ seed. It is still registered, but no longer the default.
   `util/check-paths-emulator.py` (walking across screens along the paths
   the model says are open); both need `nes-py`. Results in
   `reports/2026-12-25_emulator-walkgraph-validation.md`.
-- **Tests**: `tests/test_logic/test_walkgraph.py` (18) and
+- **Tests**: `tests/test_logic/test_walkgraph.py` (19) and
   `tests/test_strategies/test_cohesive.py` (28), including a test that adds
   random connections inside screens to the vanilla and the shuffled graph
   and requires identical reachability from every node.

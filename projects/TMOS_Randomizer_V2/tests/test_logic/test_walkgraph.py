@@ -142,11 +142,39 @@ def test_lenient_model_reaches_at_least_strict(rom, world):
 
 
 def test_sixteen_terrain_models():
-    # 16 terrain subsets x embedded on/off x edge rows read either way
-    assert len(ALL_MODELS) == 64
-    assert len(set(ALL_MODELS)) == 64
+    # 16 terrain subsets x embedded on/off x three readings of movement:
+    # (edge rows walkable, jumps), (trigger rows, jumps), (trigger rows,
+    # no jumps).
+    assert len(ALL_MODELS) == 96
+    assert len(set(ALL_MODELS)) == 96
     assert ALL_MODELS[0] is STRICT_MODEL and LENIENT_MODEL in ALL_MODELS
-    assert sum(1 for m in ALL_MODELS if not m.edge_rows) == 32
+    assert sum(1 for m in ALL_MODELS if not m.edge_rows) == 64
+    assert sum(1 for m in ALL_MODELS if not m.jumps) == 32
+
+
+def test_no_jump_reading_is_finer():
+    """Without jumps a one-cell wall separates, an edge cell behind a lip is
+    not an exit of the area inside, and an embedded landing only steps."""
+    from tmos_randomizer.logic.walkgraph import _regions_from_types
+
+    free = STRICT_MODEL.free_types
+    types = [0] * (ROWS * COLS)
+    for r in range(ROWS):
+        types[r * COLS + 7] = TYPE_SOLID
+    assert _regions_from_types(types, free, False, True).count == 1
+    assert _regions_from_types(types, free, False, False).count == 2
+
+    types = [0] * (ROWS * COLS)
+    types[(ROWS - 2) * COLS + 4] = TYPE_SOLID
+    walk = _regions_from_types(types, free, False, False)
+    assert walk.at(ROWS - 1, 4) not in (-1, walk.at(ROWS - 3, 4))
+
+    types = [TYPE_SOLID] * (ROWS * COLS)
+    types[5 * COLS + 5] = 0          # two cells from the landing cell
+    jump = _regions_from_types(types, free, False, True)
+    walk = _regions_from_types(types, free, False, False)
+    assert landing_regions(jump, 5, 3, True) == (jump.at(5, 5),)
+    assert landing_regions(walk, 5, 3, True) == ()
 
 
 def test_edge_rows_as_crossing_triggers():

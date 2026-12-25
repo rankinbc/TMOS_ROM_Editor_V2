@@ -49,9 +49,10 @@ before.
    shuffled game and no new shortcut around a gate has appeared.
 4. **Under every reading of the rules.** Some things about the engine are
    not fully decoded (which special terrain needs an item) and some were
-   modelled two ways to be safe (what a player can do after crossing into a
-   neighbour's wall; whether the top and bottom rows can be stood on). The
-   rule is checked under all 64 combinations and must hold in every one.
+   modelled more than one way to be safe (what a player can do after
+   crossing into a neighbour's wall; whether the top and bottom rows can be
+   stood on; whether a one-cell obstacle can be jumped). The rule is checked
+   under all 96 combinations and must hold in every one.
 5. **Checked from scratch.** The finished layout is re-analysed from the
    ROM data and compared with the original. The search that produced it is
    not trusted.
@@ -93,21 +94,21 @@ chapters (`reports/2026-12-25_emulator-walkgraph-validation.md`):
 
 ## How much moves, and how much it varies
 
-With the default settings **180 of 739 screens (24%)** change place, in
+With the default settings **179 of 739 screens (24%)** change place, in
 every seed. The original map is a tight jigsaw: most screens have edges no
 other screen of the same look shares, and those can only stay where they
 are.
 
-The same 180 positions change in every seed; what differs is which screen
-ends up in each. Measured over 40 seeds:
+The same 179 positions change in every seed; what differs is which screen
+ends up in each. Measured over 24 seeds:
 
-| Chapter | Positions that change | Different screens seen per position | Distinct layouts in 40 seeds |
+| Chapter | Positions that change | Different screens seen per position | Distinct layouts in 24 seeds |
 |---------|-----------------------|-------------------------------------|------------------------------|
-| 1 | 22 | 1.5 on average, at most 2 | 16 |
-| 2 | 59 | 3.1 on average, at most 8 | 40 |
-| 3 | 34 | 1.4 on average, at most 2 | 15 |
-| 4 | 29 | 1.6 on average, at most 3 | 20 |
-| 5 | 36 | 1.8 on average, at most 5 | 37 |
+| 1 | 21 | 1.4 on average, at most 2 | 8 |
+| 2 | 59 | 3.0 on average, at most 8 | 24 |
+| 3 | 34 | 1.4 on average, at most 2 | 14 |
+| 4 | 29 | 1.6 on average, at most 3 | 15 |
+| 5 | 36 | 1.8 on average, at most 5 | 23 |
 
 So this is a careful shuffle, not a new world: the overall shape of each
 chapter stays, and about a quarter of the screens (with whatever is on
@@ -120,11 +121,14 @@ does not do.
 
 | Setting | Default | Effect | Screens moved |
 |---------|---------|--------|---------------|
-| `seam_tolerance` | `0` | How many cells of a new join may fail to line up. Raises variety, costs looks. Never affects finishability. | `4` -> about 225 |
-| `match_look` | `true` | Only swap screens with the same area type and palette. | `false` -> about 187 |
-| `cross_zone` | `false` | Let plain scenery screens change area. Relies on the collision model being complete for those screens, so it is off by default. | `true` -> about 186 |
+| `seam_tolerance` | `0` | How many cells of a new join may fail to line up. Raises variety, costs looks. Never affects finishability. | `4` -> about 225 * |
+| `match_look` | `true` | Only swap screens with the same area type and palette. | `false` -> about 187 * |
+| `cross_zone` | `false` | Let plain scenery screens change area. Relies on the collision model being complete for those screens, so it is off by default. | `true` -> about 186 * |
 | `method` | `search` | `exact` only swaps screens whose edges are identical. | `exact` -> fewer |
 | `intensity` | `1.0` | Share of candidates that are shuffled. | scales down |
+
+\* Measured before the last two model readings were added (when the default
+moved 180); expect a screen or two fewer now.
 
 ## Limits
 
@@ -149,6 +153,6 @@ tmos-randomize randomize TMOS_ORIGINAL.nes out.nes --seed 1234
 ```
 
 The command prints two numbers: "Screens moved" (screens that sit in a new
-place, 180 at the defaults) and "Modified screens" (every screen whose
+place, 179 at the defaults) and "Modified screens" (every screen whose
 neighbours changed, about 320). The spoiler log lists, per chapter, which
 screens moved and that the layout was verified.

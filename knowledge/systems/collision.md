@@ -101,7 +101,8 @@ Consequence: **a one-cell-thick obstacle does not separate two areas.** A
 wall has to be two cells thick to hold the player back.
 
 Confidence: HIGH for chapter 1 overworld and dungeon screens (emulator);
-MEDIUM that no other chapter changes the rule.
+MEDIUM that no other chapter changes the rule. The randomizer does not rely
+on it: its layouts are checked with and without jumps (`WalkModel.jumps`).
 
 ---
 
