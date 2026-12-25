@@ -33,6 +33,13 @@ from a hand-collected tile list:
   Row 0 is never entered by walking (moving up from row 1 is the screen
   boundary), so it is treated as unreachable.
 
+* The transition (bank 5 ``$AE4E``) adds a fixed delta to the position
+  byte and loads the neighbour — it does not test the arrival cell. Whether
+  a player who walks off facing a solid tile really ends up standing inside
+  it has not been confirmed in an emulator, so it is a model switch
+  (``WalkModel.embedded``): when on, such a landing can step out to any
+  free cell next to the arrival cell (or straight on through the far edge).
+
 * A nav byte of ``$FE`` on the edge the player walks off is a building door
   (Content byte = UI command); ``$FF`` is an invisible wall.
 
@@ -78,6 +85,7 @@ __all__ = [
     "build_walk_graph",
     "exit_cells",
     "arrival_cells",
+    "landing_regions",
     "is_stair_event",
     "exit_position_cell",
 ]
@@ -108,9 +116,15 @@ _ALWAYS_FREE = frozenset(
 
 @dataclass(frozen=True)
 class WalkModel:
-    """Which special terrain types count as walkable."""
+    """One set of assumptions about what the player can walk on.
+
+    ``extra``     special terrain types that count as walkable.
+    ``embedded``  whether walking off an edge into a non-walkable arrival
+                  cell still lets the player in (see module docstring).
+    """
 
     extra: FrozenSet[int] = frozenset()
+    embedded: bool = False
 
     @property
     def free_types(self) -> FrozenSet[int]:
@@ -118,16 +132,19 @@ class WalkModel:
 
     @property
     def name(self) -> str:
-        if not self.extra:
-            return "strict"
-        return "+" + "".join(f"{t:X}" for t in sorted(self.extra))
+        base = "strict" if not self.extra else (
+            "+" + "".join(f"{t:X}" for t in sorted(self.extra))
+        )
+        return base + ("~embedded" if self.embedded else "")
 
 
-#: Every combination of optional terrain. A layout that preserves the walk
-#: graph under ALL of them preserves it no matter which specials are really
-#: passable or which item unlocks them.
+#: Every combination of optional terrain, with and without embedded
+#: landings. A layout that preserves the walk graph under ALL of them
+#: preserves it no matter which specials are really passable, which item
+#: unlocks them, or how the engine treats a blocked arrival cell.
 ALL_MODELS: Tuple[WalkModel, ...] = tuple(
-    WalkModel(frozenset(combo))
+    WalkModel(frozenset(combo), embedded)
+    for embedded in (False, True)
     for n in range(len(OPTIONAL_TYPES) + 1)
     for combo in combinations(OPTIONAL_TYPES, n)
 )
@@ -280,6 +297,26 @@ def _regions_from_types(types: Sequence[int], free: FrozenSet[int]) -> ScreenReg
                     stack.append(n)
         count += 1
     return ScreenRegions(types=tuple(types), region=region, count=count)
+
+
+def landing_regions(
+    reg: ScreenRegions, row: int, col: int, embedded: bool
+) -> Tuple[int, ...]:
+    """Regions a player placed on ``(row, col)`` ends up in: the cell's own
+    region when it is walkable; otherwise nothing — or, with ``embedded``
+    landings, every walkable cell directly next to it."""
+    rid = reg.at(row, col)
+    if rid >= 0:
+        return (rid,)
+    if not embedded:
+        return ()
+    out: List[int] = []
+    for r, c in ((row - 1, col), (row + 1, col), (row, col - 1), (row, col + 1)):
+        if 1 <= r < ROWS and 0 <= c < COLS:
+            near = reg.at(r, c)
+            if near >= 0 and near not in out:
+                out.append(near)
+    return tuple(out)
 
 
 def screen_regions(
@@ -439,13 +476,17 @@ def build_walk_graph(
     )
     warp_row = _warp_row(chapter.chapter_num, rom_data)
 
-    def arrival_node(dest: int) -> Optional[Node]:
+    embedded = model.embedded
+
+    def arrival_nodes(dest: int) -> List[Node]:
         if not (0 <= dest < total):
-            return None
+            return []
         d_screen = chapter.get_screen(dest)
         row, col = exit_position_cell(d_screen.exit_position)
-        rid = regions[dest].at(row, col)
-        return (dest, rid) if rid >= 0 else None
+        return [
+            (dest, rid)
+            for rid in landing_regions(regions[dest], row, col, embedded)
+        ]
 
     for screen in chapter:
         idx = screen.relative_index
@@ -466,15 +507,28 @@ def build_walk_graph(
             if not (0 <= target < total):
                 continue
             t_reg = regions[target]
-            arrivals = arrival_cells(OPPOSITE[direction])
-            for (r, c), (ar, ac) in zip(exits, arrivals):
+            side = OPPOSITE[direction]
+            arrivals = arrival_cells(side)
+            # A player embedded on a left/right arrival cell is already on
+            # that screen's exit line for the way back: pressing back walks
+            # on to whatever lies behind the neighbour (normally the screen
+            # just left, where it is a no-op).
+            beyond = -1
+            if embedded and direction in ("left", "right"):
+                beyond = getattr(chapter.get_screen(target), f"screen_index_{side}")
+                if beyond == idx or not (0 <= beyond < total):
+                    beyond = -1
+            beyond_cells = arrival_cells(direction)
+            for i, ((r, c), (ar, ac)) in enumerate(zip(exits, arrivals)):
                 rid = reg.at(r, c)
                 if rid < 0:
                     continue
-                t_rid = t_reg.at(ar, ac)
-                if t_rid < 0:
-                    continue
-                graph.walk_edges.setdefault((idx, rid), set()).add((target, t_rid))
+                for t_rid in landing_regions(t_reg, ar, ac, embedded):
+                    graph.walk_edges.setdefault((idx, rid), set()).add((target, t_rid))
+                if beyond >= 0 and t_reg.at(ar, ac) < 0:
+                    br, bc = beyond_cells[i]
+                    for b_rid in landing_regions(regions[beyond], br, bc, True):
+                        graph.walk_edges.setdefault((idx, rid), set()).add((beyond, b_rid))
 
         for rid in door_regions:
             graph.door_nodes.add((idx, rid))
@@ -482,25 +536,24 @@ def build_walk_graph(
         # Stairways / ledge jumps: Event bit 6 -> Content is the destination,
         # arrival at the destination's ExitPosition.
         if is_stair_event(screen.event):
-            dest = arrival_node(screen.content)
-            if dest is not None:
+            dests = arrival_nodes(screen.content)
+            if dests:
                 sources = reg.stair_regions()
                 if not sources:
                     # No trigger tile on the map (ledge jumps, script-driven
                     # transitions): any region of the screen can take it.
                     sources = set(range(reg.count))
                 for rid in sources:
-                    graph.jump_edges.setdefault((idx, rid), set()).add(dest)
+                    graph.jump_edges.setdefault((idx, rid), set()).update(dests)
 
         # Time doors / warps: a reachable $C0-$DF door opens the chapter's
         # whole $98C0 destination row.
         if warp_row and 0xC0 <= screen.content <= 0xDF and not is_stair_event(screen.event):
             sources = door_regions or set(range(reg.count))
             for dest_idx in warp_row:
-                dest = arrival_node(dest_idx)
-                if dest is None:
-                    continue
+                dests = arrival_nodes(dest_idx)
                 for rid in sources:
-                    graph.jump_edges.setdefault((idx, rid), set()).add(dest)
+                    if dests:
+                        graph.jump_edges.setdefault((idx, rid), set()).update(dests)
 
     return graph

@@ -4,38 +4,46 @@ Goal: a randomized world that is *cohesive* (every screen looks exactly as
 the designers drew it and every connection lines up) and *finishable* (any
 way of completing the original game still works).
 
-Method — screens trade places only with screens they are provably
-interchangeable with:
+What is randomized: which screen sits at which map position. Nothing else
+in the ROM changes — tiles, objects, Content, Event, palettes, stairway
+targets, warp table and respawn table are untouched, and every screen keeps
+its index, so every index-keyed engine table keeps working. Only nav bytes
+(WorldScreen bytes 4-7) are rewritten.
+
+How it stays finishable — the *zone invariant*:
 
 1. Build the engine-true walk graph (``logic.walkgraph``) of the vanilla
-   chapter under every terrain model.
-2. Give every screen a **slot key**:
+   chapter under every terrain model. Nodes are ``(screen, region)``.
+2. A **zone** is a set of nodes mutually reachable by plain walking — no
+   locked door, hidden passage, stairway, time door, one-way drop or story
+   screen in between. Story / scripted screens ("cuts") are never moved and
+   never part of a zone.
+3. A shuffled layout is accepted only if, under every terrain model,
 
-   * which directions lead to a neighbour / a building door / a wall,
-   * the exact walkable pattern of every connected edge (exit line and
-     arrival line, at 16px resolution, under every terrain model),
-   * how those edge openings are joined inside the screen,
-   * which **zone** each opening belongs to. A zone is a set of screen
-     regions that are mutually reachable by plain walking — no locked door,
-     hidden passage, stairway, time door, one-way drop or story screen in
-     between.
-   * its look (palette + area) so a swap never mixes biomes.
+   * exactly the same nodes are reachable from the chapter start,
+   * the reachable zones are exactly the vanilla zones (same members), and
+   * the zone -> zone links are exactly the vanilla links.
 
-3. Shuffle screens among slots with the same key and re-point the
-   neighbours' nav bytes. Nothing else in the ROM changes: tiles, objects,
-   Content, Event, palettes, stairway targets, warp table and respawn table
-   are untouched, and every screen keeps its index, so every index-keyed
-   engine table keeps working.
+   So every gate still separates the same two zones, every door, NPC, item,
+   boss and stairway is still in the zone it started in, and no shortcut
+   or dead pocket exists that vanilla does not have. Anything reachable in
+   vanilla with a given set of items is reachable in the shuffle with the
+   same set.
 
-Why it is finishable: identical edge patterns + identical internal joins
-mean the walk graph of the shuffled world is the vanilla walk graph with
-screens relabelled *inside their own zone*. Every gate still separates the
-same two zones and every door, NPC, item, boss and stairway is still in the
-zone it started in — so anything reachable in vanilla with a given set of
-items is reachable in the shuffle with the same set.
+How it stays cohesive: every connection must satisfy the seam rule in
+``seams`` (openings meet openings, walls meet walls), and screens only
+trade places with screens of the same connection shape and look.
 
-``verify_chapter`` re-derives all of this from the shuffled data instead of
-trusting the construction.
+Two generators feed the verifier:
+
+* ``search`` (default) — ``search.LayoutSearch`` swaps screens pair by pair
+  and keeps a swap when both rules hold.
+* ``exact`` — screens trade places only with screens whose edges are
+  identical cell for cell (``slot_keys``). Fewer screens move; kept as the
+  fallback and as a simpler-to-reason-about mode.
+
+``verify_chapter`` re-derives everything from the shuffled data instead of
+trusting either generator.
 """
 
 from __future__ import annotations
@@ -58,7 +66,11 @@ from ...logic.walkgraph import (
     build_walk_graph,
     collision_types,
     exit_cells,
+    exit_position_cell,
+    landing_regions,
 )
+from .search import LayoutSearch
+from .seams import seam_problems, seam_profiles
 
 __all__ = [
     "ChapterShuffle",
@@ -66,9 +78,11 @@ __all__ = [
     "analyze_chapter",
     "cut_screens",
     "slot_keys",
+    "shape_keys",
     "shuffle_chapter",
     "verify_chapter",
     "walk_signature",
+    "live_nodes",
 ]
 
 Node = Tuple[int, int]
@@ -248,6 +262,25 @@ def slot_keys(
     return keys
 
 
+def shape_keys(
+    chapter: Chapter,
+    analysis: ChapterAnalysis,
+    *,
+    match_look: bool = True,
+) -> Dict[int, Optional[tuple]]:
+    """Candidate key for the layout search: connection shape + look only.
+
+    Two screens with the same shape key *may* trade places; whether a given
+    trade is kept is decided by the seam rule and the zone invariant. The
+    same screens are pinned (``None``) as in :func:`slot_keys`.
+    """
+    exact = slot_keys(chapter, analysis, match_look=match_look)
+    return {
+        idx: None if key is None else (key[0], key[1], key[3])
+        for idx, key in exact.items()
+    }
+
+
 # ---------------------------------------------------------------------------
 # Shuffle
 # ---------------------------------------------------------------------------
@@ -264,6 +297,9 @@ class ChapterShuffle:
     groups: int = 0
     verified: bool = False
     problems: List[str] = field(default_factory=list)
+    #: generator that produced the accepted layout: search / exact / vanilla
+    method: str = "vanilla"
+    proposals: int = 0
 
     @property
     def total(self) -> int:
@@ -279,6 +315,28 @@ def _sattolo(items: Sequence[int], rng: random.Random) -> List[int]:
     return out
 
 
+def _group(keys: Dict[int, Optional[tuple]]) -> List[List[int]]:
+    """Slots grouped by key (deterministic order), groups of 2+ only."""
+    groups: Dict[tuple, List[int]] = {}
+    for idx in sorted(keys):
+        key = keys[idx]
+        if key is not None:
+            groups.setdefault(key, []).append(idx)
+    return [g for g in sorted(groups.values(), key=lambda g: g[0]) if len(g) > 1]
+
+
+def _exact_layout(
+    groups: List[List[int]], total: int, rng: random.Random, intensity: float
+) -> Dict[int, int]:
+    layout = {idx: idx for idx in range(total)}
+    for slots in groups:
+        if intensity < 1.0 and rng.random() >= intensity:
+            continue
+        for slot, piece in zip(slots, _sattolo(slots, rng)):
+            layout[slot] = piece
+    return layout
+
+
 def shuffle_chapter(
     chapter: Chapter,
     rom_data: bytes,
@@ -286,48 +344,74 @@ def shuffle_chapter(
     *,
     match_look: bool = True,
     intensity: float = 1.0,
+    method: str = "search",
+    seam_tolerance: int = 0,
     analysis: Optional[ChapterAnalysis] = None,
 ) -> ChapterShuffle:
     """Shuffle ``chapter`` in place (nav bytes only) and verify the result.
 
-    ``intensity`` (0-1) is the share of interchangeable groups that get
-    shuffled. On a failed verification the chapter is restored to vanilla.
+    ``method`` is ``"search"`` (pair-swap search, most variety) or
+    ``"exact"`` (identical-edge groups only). ``intensity`` (0-1) is the
+    share of candidates that get shuffled. ``seam_tolerance`` is how many
+    cells of a new seam may break the seam rule (0 = as tidy as vanilla;
+    higher trades looks for variety, never finishability).
+
+    A layout that fails verification is discarded; the next generator is
+    tried and, failing all, the chapter is left exactly as it was
+    (``verified`` False). ``problems`` lists why any attempt was rejected.
     """
+    if method not in ("search", "exact"):
+        raise ValueError(f"unknown cohesive method {method!r}")
     total = chapter.screen_count
     analysis = analysis or analyze_chapter(chapter, rom_data)
-    keys = slot_keys(chapter, analysis, match_look=match_look)
     nav_before = _nav(chapter)
     baseline = walk_signature(chapter, analysis)
+    profiles = seam_profiles(chapter, rom_data)
+    identity = {idx: idx for idx in range(total)}
 
-    groups: Dict[tuple, List[int]] = {}
-    for idx in sorted(keys):
-        key = keys[idx]
-        if key is not None:
-            groups.setdefault(key, []).append(idx)
+    result = ChapterShuffle(chapter_num=chapter.chapter_num, screen_at=dict(identity))
+    exact_groups = _group(slot_keys(chapter, analysis, match_look=match_look))
 
-    result = ChapterShuffle(chapter_num=chapter.chapter_num)
-    result.screen_at = {idx: idx for idx in range(total)}
-    for key in sorted(groups, key=lambda k: groups[k][0]):
-        slots = groups[key]
-        if len(slots) < 2:
-            continue
-        result.movable += len(slots)
-        result.groups += 1
-        if intensity < 1.0 and rng.random() >= intensity:
-            continue
-        for slot, piece in zip(slots, _sattolo(slots, rng)):
-            result.screen_at[slot] = piece
+    def search_layout() -> Dict[int, int]:
+        groups = _group(shape_keys(chapter, analysis, match_look=match_look))
+        result.groups = len(groups)
+        result.movable = sum(len(g) for g in groups)
+        live = {model: sig.live for model, sig in baseline.items()}
+        search = LayoutSearch(
+            chapter, analysis, nav_before, profiles, live, seam_tolerance
+        )
+        search.run(groups, rng, intensity=intensity)
+        result.proposals = search.proposals
+        return dict(enumerate(search.occ))
 
-    _rewire(chapter, nav_before, result.screen_at)
-    result.moved = sum(1 for s, p in result.screen_at.items() if s != p)
+    def exact_layout() -> Dict[int, int]:
+        result.groups = len(exact_groups)
+        result.movable = sum(len(g) for g in exact_groups)
+        return _exact_layout(exact_groups, total, rng, intensity)
 
-    result.problems = verify_chapter(chapter, rom_data, baseline, analysis.cuts)
-    result.verified = not result.problems
-    if not result.verified:
-        # Never ship an unproven layout: put the chapter back.
-        _rewire(chapter, nav_before, {idx: idx for idx in range(total)})
-        result.screen_at = {idx: idx for idx in range(total)}
-        result.moved = 0
+    generators = [("exact", exact_layout)]
+    if method == "search":
+        generators.insert(0, ("search", search_layout))
+
+    for name, generate in generators:
+        layout = generate()
+        _rewire(chapter, nav_before, layout)
+        problems = verify_chapter(chapter, rom_data, baseline, analysis.cuts)
+        problems += seam_problems(profiles, nav_before, layout, seam_tolerance)
+        if not problems:
+            result.screen_at = layout
+            result.moved = sum(1 for s, p in layout.items() if s != p)
+            result.method = name
+            result.verified = True
+            return result
+        result.problems += [f"[{name}] {p}" for p in problems]
+
+    # Never ship an unproven layout: put the chapter back. Vanilla is the
+    # baseline, so this is finishable by definition — re-check anyway so a
+    # botched restore can never slip through.
+    _rewire(chapter, nav_before, identity)
+    result.method = "vanilla"
+    result.verified = not verify_chapter(chapter, rom_data, baseline, analysis.cuts)
     return result
 
 
@@ -358,29 +442,112 @@ def _rewire(
 # Verification
 # ---------------------------------------------------------------------------
 
+def live_nodes(
+    chapter: Chapter,
+    graph: ChapterWalkGraph,
+    zone_of: Dict[Node, int],
+    cuts: Set[int],
+) -> FrozenSet[Node]:
+    """Every node that can matter to the game — all of them except *dead
+    pockets*: a walled-in region nothing leads into (no walk edge, no
+    stairway or warp, not where the screen's own entry position is) that
+    is not part of any larger area and not on a story screen.
+
+    Deliberately NOT "reachable from the chapter start": palaces, dungeons
+    and other areas entered through building doors or scripts are not
+    connected to the start in the walk graph, and they matter.
+    """
+    entered: Set[Node] = set()
+    for u, targets in graph.walk_edges.items():
+        entered.update(v for v in targets if v != u)
+    for targets in graph.jump_edges.values():
+        entered.update(targets)
+    entered.update(graph.start_nodes(chapter))
+
+    zone_size: Dict[int, int] = {}
+    for zone in zone_of.values():
+        zone_size[zone] = zone_size.get(zone, 0) + 1
+
+    live: Set[Node] = set()
+    for screen in chapter:
+        idx = screen.relative_index
+        reg = graph.regions[idx]
+        row, col = exit_position_cell(screen.exit_position)
+        entry = set(landing_regions(reg, row, col, True))
+        for rid in range(reg.count):
+            node = (idx, rid)
+            if (
+                idx in cuts
+                or node in entered
+                or rid in entry
+                or zone_size[zone_of[node]] > 1
+            ):
+                live.add(node)
+    return frozenset(live)
+
+
+@dataclass(frozen=True)
+class Signature:
+    """What must not change under one walk model."""
+
+    live: FrozenSet[Node]                    # nodes the invariant covers
+    reach: FrozenSet[Node]                   # reachable from the chapter start
+    zones: FrozenSet[FrozenSet[Node]]        # live zones, as node sets
+    links: FrozenSet[Tuple[Node, Node]]      # zone -> zone links (by anchor)
+    doors: FrozenSet[Node]                   # live building doors
+
+
 def walk_signature(
     chapter: Chapter,
     analysis: ChapterAnalysis,
-) -> Dict[WalkModel, Tuple[FrozenSet[Node], FrozenSet[FrozenSet[Node]], FrozenSet[Node]]]:
-    """What must not change: per terrain model, (everything reachable from
-    the chapter start, the zone partition, the set of reachable doors)."""
-    sig = {}
+    live: Optional[Dict[WalkModel, FrozenSet[Node]]] = None,
+) -> Dict[WalkModel, Signature]:
+    """Per walk model: the live zones, the links between them, everything
+    reachable from the chapter start and the usable building doors.
+
+    ``live`` is the set of nodes the comparison covers; it is derived from
+    ``analysis`` itself when omitted (do that for vanilla, then pass the
+    vanilla sets when signing a shuffled layout).
+    """
+    sig: Dict[WalkModel, Signature] = {}
     for model in ALL_MODELS:
         graph = analysis.graphs[model]
+        zone_of = analysis.zones[model]
+        alive = (
+            live[model] if live is not None
+            else live_nodes(chapter, graph, zone_of, analysis.cuts)
+        )
         reach = frozenset(graph.reachable_from(graph.start_nodes(chapter)))
-        by_zone: Dict[int, Set[Node]] = {}
-        for node, zone in analysis.zones[model].items():
-            by_zone.setdefault(zone, set()).add(node)
-        partition = frozenset(frozenset(v) for v in by_zone.values())
-        doors = frozenset(graph.door_nodes & reach)
-        sig[model] = (reach, partition, doors)
+        by_zone: Dict[int, List[Node]] = {}
+        for node in alive:
+            by_zone.setdefault(zone_of[node], []).append(node)
+        anchor = {zone: min(nodes) for zone, nodes in by_zone.items()}
+        links = set()
+        for u in alive:
+            zu = zone_of[u]
+            for v in graph.walk_edges.get(u, ()):
+                zv = zone_of[v]
+                if zv == zu:
+                    if v not in alive:      # a dead pocket joined a zone
+                        links.add((anchor[zu], v))
+                elif v in alive:
+                    links.add((anchor[zu], anchor[zv]))
+                else:                       # a dead pocket was opened
+                    links.add((anchor[zu], v))
+        sig[model] = Signature(
+            live=alive,
+            reach=reach,
+            zones=frozenset(frozenset(v) for v in by_zone.values()),
+            links=frozenset(links),
+            doors=frozenset(graph.door_nodes & alive),
+        )
     return sig
 
 
 def verify_chapter(
     chapter: Chapter,
     rom_data: bytes,
-    baseline: Dict[WalkModel, tuple],
+    baseline: Dict[WalkModel, Signature],
     cuts: Set[int],
 ) -> List[str]:
     """Rebuild the walk graph of the (shuffled) chapter from scratch and
@@ -392,24 +559,30 @@ def verify_chapter(
     """
     problems: List[str] = []
     after = analyze_chapter(chapter, rom_data, cuts=cuts)
-    current = walk_signature(chapter, after)
+    current = walk_signature(
+        chapter, after, live={m: sig.live for m, sig in baseline.items()}
+    )
     ch = chapter.chapter_num
     for model in ALL_MODELS:
-        reach0, zones0, doors0 = baseline[model]
-        reach1, zones1, doors1 = current[model]
-        if reach1 != reach0:
-            lost = sorted({n[0] for n in reach0 - reach1})
-            gained = sorted({n[0] for n in reach1 - reach0})
+        was, now = baseline[model], current[model]
+        if now.reach != was.reach:
+            lost = sorted({n[0] for n in was.reach - now.reach})
+            gained = sorted({n[0] for n in now.reach - was.reach})
             problems.append(
                 f"ch{ch} [{model.name}] reachability changed: "
                 f"lost {[f'0x{i:02X}' for i in lost[:8]]} "
                 f"gained {[f'0x{i:02X}' for i in gained[:8]]}"
             )
-        if zones1 != zones0:
+        if now.zones != was.zones:
             problems.append(
                 f"ch{ch} [{model.name}] zone structure changed "
-                f"({len(zones0)} -> {len(zones1)} zones)"
+                f"({len(was.zones)} -> {len(now.zones)} zones)"
             )
-        if doors1 != doors0:
-            problems.append(f"ch{ch} [{model.name}] reachable doors changed")
+        if now.links != was.links:
+            problems.append(
+                f"ch{ch} [{model.name}] zone links changed "
+                f"(+{len(now.links - was.links)} / -{len(was.links - now.links)})"
+            )
+        if now.doors != was.doors:
+            problems.append(f"ch{ch} [{model.name}] usable doors changed")
     return problems

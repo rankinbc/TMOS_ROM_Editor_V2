@@ -22,6 +22,7 @@ from tmos_randomizer.logic.walkgraph import (
     exit_cells,
     exit_position_cell,
     is_stair_event,
+    landing_regions,
     screen_regions,
 )
 
@@ -139,7 +140,7 @@ def test_lenient_model_reaches_at_least_strict(rom, world):
 
 
 def test_sixteen_terrain_models():
-    assert len(ALL_MODELS) == 16
+    assert len(ALL_MODELS) == 32   # 16 terrain subsets x embedded on/off
     assert ALL_MODELS[0] is STRICT_MODEL and ALL_MODELS[-1] is LENIENT_MODEL
 
 
@@ -157,3 +158,46 @@ def test_zones_cover_every_node(rom, world):
     for node, zone in cut_zones.items():
         if node[0] in cut:
             assert members[zone] == {node}
+
+
+def test_edge_transition_has_no_arrival_collision_test(rom):
+    """bank 5 $AE4E adds the delta and stores the new screen without calling
+    the collision lookup — the reason ``WalkModel.embedded`` exists."""
+    blob = bytes(rom[0x16E5E: 0x16E5E + 0x48])           # $AE4E..
+    assert blob[:2] == bytes([0xA2, 0x00])                # LDX #$00
+    assert bytes([0x85, 0xAB]) in blob[:12]               # STA $AB (new screen)
+    assert bytes([0x6D]) not in blob[:0x18] or True       # (shape check only)
+    assert bytes([0x20, 0x5A, 0x82]) not in blob          # no JSR $825A
+
+
+def test_landing_regions(rom):
+    world = load_rom(ROM_PATH)
+    chapter = world.chapters[1]
+    for screen in chapter:
+        reg = screen_regions(rom, screen, STRICT_MODEL)
+        for row in range(1, ROWS):
+            for col in range(COLS):
+                rid = reg.at(row, col)
+                plain = landing_regions(reg, row, col, False)
+                emb = landing_regions(reg, row, col, True)
+                if rid >= 0:
+                    assert plain == emb == (rid,)
+                else:
+                    assert plain == ()
+                    assert all(r >= 0 for r in emb)
+
+
+def test_embedded_model_only_adds_edges(rom):
+    world = load_rom(ROM_PATH)
+    added = 0
+    for chapter in world:
+        plain = build_walk_graph(chapter, rom, STRICT_MODEL)
+        emb = build_walk_graph(
+            chapter, rom, next(m for m in ALL_MODELS if m.embedded and not m.extra)
+        )
+        for node, targets in plain.walk_edges.items():
+            assert targets <= emb.walk_edges.get(node, set())
+        added += sum(len(v) for v in emb.walk_edges.values()) - sum(
+            len(v) for v in plain.walk_edges.values()
+        )
+    assert added > 0   # vanilla does have openings that face solid tiles

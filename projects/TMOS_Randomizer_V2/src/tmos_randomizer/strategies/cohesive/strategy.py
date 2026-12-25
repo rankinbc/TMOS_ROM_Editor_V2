@@ -39,10 +39,10 @@ class CohesiveStrategy(RandomizationStrategy):
 
     name = "cohesive"
     description = (
-        "Screens trade places only with screens that have identical walkable "
-        "edges and lie in the same gate-free zone. Tiles, objects and content "
-        "are untouched; the result is verified against the engine's own "
-        "collision data before a ROM is written."
+        "Screens trade map positions only where every seam still lines up "
+        "and every gate still separates the same areas. Tiles, objects and "
+        "content are untouched; the result is verified against the engine's "
+        "own collision data before a ROM is written."
     )
 
     # ------------------------------------------------------------------
@@ -76,6 +76,8 @@ class CohesiveStrategy(RandomizationStrategy):
         cfg = getattr(self.config, "cohesive", None)
         match_look = getattr(cfg, "match_look", True)
         intensity = getattr(cfg, "intensity", 1.0)
+        method = getattr(cfg, "method", "search")
+        seam_tolerance = getattr(cfg, "seam_tolerance", 0)
         wanted = set(self.config.general.chapters or [])
 
         before = {
@@ -101,14 +103,20 @@ class CohesiveStrategy(RandomizationStrategy):
                 random.Random(chapter_seed),
                 match_look=match_look,
                 intensity=intensity,
+                method=method,
+                seam_tolerance=seam_tolerance,
             )
         self._last_shuffles = shuffles
 
         phase("Validating world")
         for num, shuffle in sorted(shuffles.items()):
-            for problem in shuffle.problems:
+            outcome = (
+                "left as vanilla" if shuffle.method == "vanilla"
+                else f"used the '{shuffle.method}' layout instead"
+            )
+            for problem in shuffle.problems[:8]:
                 plan.validation_warnings.append(
-                    f"Ch{num} shuffle reverted to vanilla: {problem}"
+                    f"Ch{num}: a layout was rejected ({outcome}): {problem}"
                 )
 
         self._fill_plan(plan, game_world, before)
@@ -128,11 +136,11 @@ class CohesiveStrategy(RandomizationStrategy):
             rom_data = Path(input_rom).read_bytes()
             shuffles = self.preview_plan(plan, game_world, rom_data)
 
-            # Hard gate, evaluated BEFORE anything is written: every shuffled
-            # chapter must have been proven equivalent to vanilla by the
-            # walk-graph verification. (A chapter that fails is restored to
-            # vanilla in memory, but a failure means the construction has a
-            # bug, so no ROM is produced at all.)
+            # Hard gate, evaluated BEFORE anything is written: every chapter
+            # must be in a state the walk-graph verification has proven
+            # equivalent to vanilla. shuffle_chapter discards any layout
+            # that fails and falls back (search -> exact -> vanilla), so
+            # this only trips if even the restored chapter does not verify.
             unverified = [n for n, s in shuffles.items() if not s.verified]
             moved = sum(s.moved for s in shuffles.values())
             total = sum(s.total for s in shuffles.values())
@@ -171,6 +179,7 @@ class CohesiveStrategy(RandomizationStrategy):
                         "moved": s.moved,
                         "movable": s.movable,
                         "groups": s.groups,
+                        "method": s.method,
                         "verified": s.verified,
                     }
                     for n, s in sorted(shuffles.items())
@@ -284,7 +293,10 @@ class CohesiveStrategy(RandomizationStrategy):
                 for slot, piece in sorted(shuffle.screen_at.items())
                 if slot != piece
             ]
-            state = "verified" if shuffle.verified else "REVERTED TO VANILLA"
+            state = (
+                f"verified, {shuffle.method}" if shuffle.verified
+                else "NOT VERIFIED"
+            )
             builder.add_interesting(
                 f"Chapter {num}: {shuffle.moved}/{shuffle.total} screens moved "
                 f"({state}). screen->new map position: "

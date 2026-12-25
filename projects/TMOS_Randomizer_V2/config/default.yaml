@@ -21,10 +21,11 @@ general:
   mode: "shuffle"
 
   # Randomization strategy — which algorithm to use.
-  # "cohesive" = (default) screens trade places only with screens that have
-  #              identical walkable edges and lie in the same gate-free zone.
-  #              No screen is ever altered, and the result is proven against
-  #              the engine's own collision data: cohesive and finishable.
+  # "cohesive" = (default) screens trade map positions only where every seam
+  #              still lines up and every gate still separates the same
+  #              areas. No screen is ever altered, and the result is proven
+  #              against the engine's own collision data: cohesive and
+  #              finishable.
   # "organic"  = experimental: shuffles freely inside real section shapes and
   #              swaps tilesets to force edges to line up. More chaotic, not
   #              guaranteed finishable.
@@ -37,7 +38,12 @@ general:
 
 cohesive:
   match_look: true          # only swap screens sharing palette + area
-  intensity: 1.0            # 0-1: share of interchangeable groups shuffled
+  intensity: 1.0            # 0-1: share of candidate screens shuffled
+  method: "search"          # "search" (default) or "exact" (identical edges only)
+  # How many 16px cells of a NEW seam may fail to line up. 0 = as tidy as
+  # vanilla. Raising it (e.g. 4) moves more screens at the cost of looks —
+  # finishability is verified separately and is never affected.
+  seam_tolerance: 0
 
 # ==============================================================================
 # SECTION STRUCTURE

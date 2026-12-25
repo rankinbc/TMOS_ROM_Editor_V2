@@ -10,16 +10,29 @@ import pytest
 from tmos_randomizer.core.constants import NAV_BLOCKED, NAV_BUILDING_ENTRANCE
 from tmos_randomizer.io.config_loader import get_default_config
 from tmos_randomizer.io.rom_reader import load_rom
-from tmos_randomizer.logic.walkgraph import ALL_MODELS, DIRECTIONS
+from tmos_randomizer.logic.walkgraph import (
+    ALL_MODELS,
+    DIRECTIONS,
+    OPPOSITE,
+    arrival_cells,
+    build_walk_graph,
+    exit_cells,
+)
 from tmos_randomizer.randomizer import Randomizer
 from tmos_randomizer.strategies import get_strategy, list_strategies
 from tmos_randomizer.strategies.cohesive import (
+    LayoutSearch,
     analyze_chapter,
+    clean_seam,
+    seam_problems,
+    seam_profiles,
+    shape_keys,
     shuffle_chapter,
     slot_keys,
     verify_chapter,
     walk_signature,
 )
+from tmos_randomizer.strategies.cohesive.core import _group, _nav, _rewire
 
 ROM_PATH = (
     Path(__file__).parent.parent.parent.parent.parent / "rom-files" / "TMOS_ORIGINAL.nes"
@@ -58,7 +71,8 @@ def test_shuffle_is_verified_and_only_touches_nav(rom, seed):
     rng = random.Random(seed)
     for chapter in world:
         result = shuffle_chapter(chapter, rom, random.Random(rng.randrange(2**31)))
-        assert result.verified, result.problems
+        assert result.verified and not result.problems, result.problems
+        assert result.method == "search"
         assert result.moved > 0
         # A permutation of the chapter's screens over its map positions.
         assert sorted(result.screen_at.values()) == list(range(chapter.screen_count))
@@ -90,11 +104,11 @@ def test_broken_layout_is_detected(rom):
     assert verify_chapter(chapter, rom, baseline, analysis.cuts)
 
 
-def test_swapped_screens_share_look_and_key(rom):
+def test_swapped_screens_share_look_and_shape(rom):
     world = load_rom(ROM_PATH)
     for chapter in world:
         analysis = analyze_chapter(chapter, rom)
-        keys = slot_keys(chapter, analysis)
+        keys = shape_keys(chapter, analysis)
         result = shuffle_chapter(chapter, rom, random.Random(5), analysis=analysis)
         for slot, piece in result.screen_at.items():
             if slot == piece:
@@ -105,6 +119,162 @@ def test_swapped_screens_share_look_and_key(rom):
             assert a.parent_world == b.parent_world
         for idx in analysis.cuts:
             assert result.screen_at[idx] == idx, "story screens never move"
+
+
+def test_exact_method_swaps_identical_edges_only(rom):
+    world = load_rom(ROM_PATH)
+    for chapter in world:
+        analysis = analyze_chapter(chapter, rom)
+        keys = slot_keys(chapter, analysis)
+        result = shuffle_chapter(
+            chapter, rom, random.Random(5), method="exact", analysis=analysis
+        )
+        assert result.verified and result.method == "exact", result.problems
+        assert result.moved > 0
+        for slot, piece in result.screen_at.items():
+            if slot != piece:
+                assert keys[slot] is not None and keys[slot] == keys[piece]
+
+
+def test_every_seam_lines_up_after_shuffle(rom):
+    vanilla = load_rom(ROM_PATH)
+    world = load_rom(ROM_PATH)
+    for chapter in world:
+        orig = vanilla.chapters[chapter.chapter_num]
+        profiles = seam_profiles(orig, rom)
+        result = shuffle_chapter(chapter, rom, random.Random(11))
+        assert seam_problems(profiles, _nav(orig), result.screen_at) == []
+
+
+def test_vanilla_seams_follow_the_convention(rom):
+    """The seam rule is an observation about vanilla, not an invention."""
+    world = load_rom(ROM_PATH)
+    clean = total = 0
+    for chapter in world:
+        profiles = seam_profiles(chapter, rom)
+        for slot, dirs in _nav(chapter).items():
+            for d, target in dirs.items():
+                if 0 <= target < chapter.screen_count and target != slot:
+                    total += 1
+                    clean += clean_seam(d, profiles[slot], profiles[target])
+    assert total > 1500
+    assert clean / total > 0.85
+
+
+def test_seam_tolerance_trades_looks_for_variety(rom):
+    strict = loose = 0
+    for tolerance in (0, 6):
+        world = load_rom(ROM_PATH)
+        moved = 0
+        for chapter in world:
+            result = shuffle_chapter(
+                chapter, rom, random.Random(3), seam_tolerance=tolerance
+            )
+            assert result.verified and not result.problems, result.problems
+            moved += result.moved
+        if tolerance:
+            loose = moved
+        else:
+            strict = moved
+    assert loose > strict > 100
+
+
+def test_search_bookkeeping_matches_a_fresh_walk_graph(rom):
+    """The incremental graph the search maintains must equal the graph
+    rebuilt from the shuffled chapter, for every walk model it tracks."""
+    world = load_rom(ROM_PATH)
+    for chapter in world:
+        analysis = analyze_chapter(chapter, rom)
+        nav = _nav(chapter)
+        baseline = walk_signature(chapter, analysis)
+        search = LayoutSearch(
+            chapter, analysis, nav, seam_profiles(chapter, rom),
+            {m: sig.live for m, sig in baseline.items()},
+        )
+        search.run(_group(shape_keys(chapter, analysis)), random.Random(21))
+        assert search.accepted > 0
+        _rewire(chapter, nav, dict(enumerate(search.occ)))
+        for st in search.states:
+            fresh = build_walk_graph(
+                chapter, rom, st.model, regions=analysis.graphs[st.model].regions
+            )
+            tracked = {u: set(vs) for u, vs in st.adj.items() if vs}
+            assert tracked == {u: vs for u, vs in fresh.walk_edges.items() if vs}
+
+
+def test_door_entered_areas_are_covered_by_the_invariant(rom):
+    """Areas not connected to the chapter start (entered through building
+    doors / scripts) must still be 'live' — only walled-in pockets are not."""
+    world = load_rom(ROM_PATH)
+    chapter = world.chapters[1]
+    analysis = analyze_chapter(chapter, rom)
+    for model, sig in walk_signature(chapter, analysis).items():
+        live_screens = {n[0] for n in sig.live}
+        reached = {n[0] for n in sig.reach}
+        assert set(range(0x4B, 0x55)) <= live_screens
+        assert not set(range(0x4B, 0x55)) <= reached
+        assert sig.reach <= sig.live
+
+
+def test_gate_bypass_is_detected(rom):
+    """A one-way shortcut changes no zone and cuts nothing off — it must
+    still be rejected (zone links are part of the signature)."""
+    strict = ALL_MODELS[0]
+    flagged = 0
+    for num in (1, 2, 3, 4, 5):
+        chapter = load_rom(ROM_PATH).chapters[num]
+        analysis = analyze_chapter(chapter, rom)
+        baseline = walk_signature(chapter, analysis)
+        zone_of = analysis.zones[strict]
+        graph = analysis.graphs[strict]
+        live = baseline[strict].live
+        linked = {
+            (zone_of[u], zone_of[v])
+            for u, vs in graph.walk_edges.items() for v in vs
+        }
+
+        def shortcut():
+            # A walled edge with an opening, and a screen of a not-yet-linked
+            # zone whose facing edge is open at the same cell.
+            for screen in chapter:
+                idx = screen.relative_index
+                if idx in analysis.cuts:
+                    continue
+                for d in DIRECTIONS:
+                    if getattr(screen, f"screen_index_{d}") != NAV_BLOCKED:
+                        continue
+                    exits = [graph.regions[idx].at(r, c) for r, c in exit_cells(d)]
+                    for other in chapter:
+                        j = other.relative_index
+                        if j == idx or j in analysis.cuts:
+                            continue
+                        lands = [
+                            graph.regions[j].at(r, c)
+                            for r, c in arrival_cells(OPPOSITE[d])
+                        ]
+                        for x, y in zip(exits, lands):
+                            if x < 0 or y < 0:
+                                continue
+                            u, v = (idx, x), (j, y)
+                            if (
+                                u in live and v in live
+                                and zone_of[u] != zone_of[v]
+                                and (zone_of[u], zone_of[v]) not in linked
+                            ):
+                                return idx, d, j
+            return None
+
+        found = shortcut()
+        if found is None:
+            continue
+        idx, d, j = found
+        setattr(chapter.get_screen(idx), f"screen_index_{d}", j)
+        problems = verify_chapter(chapter, rom, baseline, analysis.cuts)
+        assert any("zone links" in p for p in problems), (
+            f"ch{num}: shortcut 0x{idx:02X} -{d}-> 0x{j:02X} not flagged"
+        )
+        flagged += 1
+    assert flagged >= 3
 
 
 def test_seed_is_deterministic(rom):

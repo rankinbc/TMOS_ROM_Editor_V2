@@ -261,11 +261,17 @@ class CohesiveConfig:
     """Cohesive-strategy settings.
 
     ``match_look`` keeps a swap inside one palette/area so biomes never mix.
-    ``intensity`` (0-1) is the share of interchangeable screen groups that
-    get shuffled; 1.0 shuffles every group.
+    ``intensity`` (0-1) is the share of candidate screens that get shuffled.
+    ``method`` is ``"search"`` (pair/domino/rotation search, default) or
+    ``"exact"`` (only screens with cell-for-cell identical edges trade).
+    ``seam_tolerance`` is how many 16px cells of a NEW seam may fail to line
+    up (0 = as tidy as vanilla). Raising it trades looks for variety; it
+    never affects finishability, which is verified separately.
     """
     match_look: bool = True
     intensity: float = 1.0
+    method: str = "search"
+    seam_tolerance: int = 0
 
 
 @dataclass
@@ -604,6 +610,12 @@ def _parse_config(raw: Dict[str, Any]) -> RandomizerConfig:
         config.cohesive = CohesiveConfig(
             match_look=bool(c.get("match_look", True)),
             intensity=max(0.0, min(1.0, float(c.get("intensity", 1.0)))),
+            method=(
+                str(c.get("method", "search"))
+                if str(c.get("method", "search")) in ("search", "exact")
+                else "search"
+            ),
+            seam_tolerance=max(0, min(16, int(c.get("seam_tolerance", 0)))),
         )
 
     return config
