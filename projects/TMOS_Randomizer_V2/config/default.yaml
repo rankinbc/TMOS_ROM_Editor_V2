@@ -45,10 +45,13 @@ cohesive:
   # vanilla. Raising it (e.g. 4) moves more screens at the cost of looks —
   # finishability is verified separately and is never affected.
   seam_tolerance: 0
-  # Let plain scenery screens (no door, stairway, event or content) move
-  # between areas. Doors, stairways, story screens and gates always keep
-  # exactly the vanilla area structure either way.
-  cross_zone: true
+  # false (default): every part of every screen stays in its own area, so
+  # the finishability proof holds whatever the engine allows inside a screen
+  # (jumps, doors that open, hidden passages).
+  # true: plain scenery screens (no door, doorway, stairway, event or
+  # content) may also move between areas. More variety (+10-15%), but it
+  # trusts the collision model for those screens.
+  cross_zone: false
 
 # ==============================================================================
 # SECTION STRUCTURE

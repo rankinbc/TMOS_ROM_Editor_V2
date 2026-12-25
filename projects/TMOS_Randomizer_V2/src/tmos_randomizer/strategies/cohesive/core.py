@@ -76,6 +76,7 @@ from ...logic.walkgraph import (
     _regions_from_types,
     arrival_cells,
     build_walk_graph,
+    TYPE_DOORWAY,
     collision_types,
     exit_cells,
     exit_position_cell,
@@ -400,7 +401,7 @@ def shuffle_chapter(
     intensity: float = 1.0,
     method: str = "search",
     seam_tolerance: int = 0,
-    cross_zone: bool = True,
+    cross_zone: bool = False,
     analysis: Optional[ChapterAnalysis] = None,
 ) -> ChapterShuffle:
     """Shuffle ``chapter`` in place (nav bytes only) and verify the result.
@@ -410,7 +411,11 @@ def shuffle_chapter(
     share of candidates that get shuffled. ``seam_tolerance`` is how many
     cells of a new seam may break the seam rule (0 = as tidy as vanilla;
     higher trades looks for variety, never finishability). ``cross_zone``
-    lets plain scenery screens move between areas (see module docstring).
+    False (default) pins every region of every screen to its area, which
+    keeps the proof valid whatever happens *inside* a screen (jumps, doors
+    that open, hidden passages); True lets plain scenery screens move
+    between areas and relies on the collision model seeing every passage
+    inside those screens (see module docstring).
 
     A layout that fails verification is discarded; the next generator is
     tried and, failing all, the chapter is left exactly as it was
@@ -424,6 +429,7 @@ def shuffle_chapter(
     baseline = walk_signature(
         chapter, analysis, rom_data,
         fillers=None if cross_zone else set(),
+        every_node=not cross_zone,
     )
     profiles = seam_profiles(chapter, rom_data)
     identity = {idx: idx for idx in range(total)}
@@ -549,9 +555,14 @@ def live_nodes(
 
 
 def filler_screens(chapter: Chapter, rom_data: bytes) -> Set[int]:
-    """Plain scenery: screens with no Event, no Content, no building door,
-    that no stairway or warp leads to and that are not the respawn point.
-    Which area such a screen belongs to carries no meaning for the game."""
+    """Plain scenery: screens with no Event, no Content, no building door
+    and no doorway tile, that no stairway or warp leads to and that are not
+    the respawn point. Which area such a screen belongs to carries no
+    meaning for the game.
+
+    Doorway tiles (type $C) rule a screen out because the engine opens
+    doors by patching the live map: the frame under a doorway reads as
+    solid in ROM and becomes a passage at run time."""
     total = chapter.screen_count
     targets: Set[int] = set()
     for screen in chapter:
@@ -571,6 +582,11 @@ def filler_screens(chapter: Chapter, rom_data: bytes) -> Set[int]:
             continue
         if any(not (0 <= t < total) and t != NAV_BLOCKED for t in nav):
             continue                                  # odd pointer: leave alone
+        types = collision_types(
+            rom_data, screen.top_tiles, screen.bottom_tiles, screen.datapointer
+        )
+        if TYPE_DOORWAY in types:
+            continue
         out.add(idx)
     return out
 
@@ -609,6 +625,7 @@ def walk_signature(
     *,
     like: Optional[Dict[WalkModel, Signature]] = None,
     fillers: Optional[Set[int]] = None,
+    every_node: bool = False,
 ) -> Dict[WalkModel, Signature]:
     """Per walk model: how the anchors are grouped into zones, the links
     between zones, the anchors reachable from the chapter start and the
@@ -616,10 +633,13 @@ def walk_signature(
 
     For the vanilla chapter pass ``rom_data`` (to tell filler from anchors)
     or an explicit ``fillers`` set — an empty set makes every screen an
-    anchor, i.e. no screen may change zone at all. For a shuffled chapter
-    pass ``like`` = the vanilla signature: which nodes are live and which
-    are anchors is a property of the screens themselves and is taken from
-    there.
+    anchor, i.e. no screen may change zone at all; ``every_node`` also
+    counts walled-in pockets as live. Together they pin every node of the
+    graph, and then the comparison stays valid for ANY extra connections
+    inside a screen that the collision model does not know about. For a
+    shuffled chapter pass ``like`` = the vanilla signature: which nodes are
+    live and which are anchors is a property of the screens themselves and
+    is taken from there.
     """
     if like is None and fillers is None:
         if rom_data is None:
@@ -632,7 +652,10 @@ def walk_signature(
         if like is not None:
             live, anchors = like[model].live, like[model].anchors
         else:
-            live = live_nodes(chapter, graph, zone_of, analysis.cuts)
+            live = (
+                frozenset(graph.nodes()) if every_node
+                else live_nodes(chapter, graph, zone_of, analysis.cuts)
+            )
             anchors = anchor_nodes(zone_of, live, fillers)
 
         by_zone: Dict[int, List[Node]] = {}

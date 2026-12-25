@@ -78,7 +78,7 @@ class CohesiveStrategy(RandomizationStrategy):
         intensity = getattr(cfg, "intensity", 1.0)
         method = getattr(cfg, "method", "search")
         seam_tolerance = getattr(cfg, "seam_tolerance", 0)
-        cross_zone = getattr(cfg, "cross_zone", True)
+        cross_zone = getattr(cfg, "cross_zone", False)
         wanted = set(self.config.general.chapters or [])
 
         before = {

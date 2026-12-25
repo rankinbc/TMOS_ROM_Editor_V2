@@ -187,6 +187,35 @@ def test_landing_regions(rom):
                     assert all(r >= 0 for r in emb)
 
 
+def test_a_jump_clears_one_cell_but_not_two():
+    """Measured on the running game: a jump carries the player two cells
+    and only the landing cell is tested (14 of 14 jumps over a one-cell
+    obstacle landed, 12 of 12 against a two-cell obstacle did not)."""
+    from tmos_randomizer.logic.walkgraph import _regions_from_types
+
+    free = STRICT_MODEL.free_types
+    for wall, expected in ((1, 1), (2, 2)):
+        types = [0] * (ROWS * COLS)
+        for r in range(ROWS):
+            for k in range(wall):
+                types[r * COLS + 7 + k] = TYPE_SOLID
+        assert _regions_from_types(types, free).count == expected
+
+    # Same vertically.
+    for wall, expected in ((1, 1), (2, 2)):
+        types = [0] * (ROWS * COLS)
+        for c in range(COLS):
+            for k in range(wall):
+                types[(5 + k) * COLS + c] = TYPE_SOLID
+        assert _regions_from_types(types, free).count == expected
+
+    # No diagonal jumps: a cell boxed in two-deep stays alone.
+    types = [TYPE_SOLID] * (ROWS * COLS)
+    types[5 * COLS + 5] = 0
+    types[6 * COLS + 6] = 0
+    assert _regions_from_types(types, free).count == 2
+
+
 def test_embedded_model_only_adds_edges(rom):
     world = load_rom(ROM_PATH)
     added = 0

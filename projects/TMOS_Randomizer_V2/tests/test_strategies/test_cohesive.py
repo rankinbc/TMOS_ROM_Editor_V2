@@ -15,8 +15,10 @@ from tmos_randomizer.logic.walkgraph import (
     ALL_MODELS,
     DIRECTIONS,
     OPPOSITE,
+    TYPE_DOORWAY,
     arrival_cells,
     build_walk_graph,
+    collision_types,
     exit_cells,
 )
 from tmos_randomizer.randomizer import Randomizer
@@ -220,6 +222,19 @@ def test_door_entered_areas_are_covered_by_the_invariant(rom):
         assert not sig.orphans
 
 
+def test_default_pins_every_node(rom):
+    """The default signature covers every node of the graph, pockets
+    included, and every one of them is an anchor."""
+    world = load_rom(ROM_PATH)
+    for chapter in world:
+        analysis = analyze_chapter(chapter, rom)
+        pinned = walk_signature(chapter, analysis, fillers=set(), every_node=True)
+        for model, sig in pinned.items():
+            assert sig.live == frozenset(analysis.graphs[model].nodes())
+            assert sig.anchors == sig.live
+            assert not sig.orphans
+
+
 def test_fillers_are_plain_scenery(rom):
     world = load_rom(ROM_PATH)
     count = 0
@@ -233,25 +248,95 @@ def test_fillers_are_plain_scenery(rom):
             assert screen.event == 0 and screen.content == 0
             for d in DIRECTIONS:
                 assert getattr(screen, f"screen_index_{d}") != NAV_BUILDING_ENTRANCE
+            # No doorway tile: doors open by patching the live map.
+            assert TYPE_DOORWAY not in collision_types(
+                rom, screen.top_tiles, screen.bottom_tiles, screen.datapointer
+            )
         # With no fillers every live node is an anchor.
         strict = walk_signature(chapter, analysis, fillers=set())
         assert all(sig.anchors == sig.live for sig in strict.values())
-    assert count > 300
+    assert count > 200
 
 
-def test_without_cross_zone_no_screen_changes_area(rom):
+def test_by_default_no_part_of_any_screen_changes_area(rom):
     vanilla = load_rom(ROM_PATH)
     world = load_rom(ROM_PATH)
     moved = 0
     for chapter in world:
         orig = vanilla.chapters[chapter.chapter_num]
         analysis = analyze_chapter(orig, rom)
-        strict = walk_signature(orig, analysis, fillers=set())
-        result = shuffle_chapter(chapter, rom, random.Random(9), cross_zone=False)
+        pinned = walk_signature(orig, analysis, fillers=set(), every_node=True)
+        result = shuffle_chapter(chapter, rom, random.Random(9))
         assert result.verified and result.method == "search", result.problems
-        assert verify_chapter(chapter, rom, strict, analysis.cuts) == []
+        assert verify_chapter(chapter, rom, pinned, analysis.cuts) == []
+        after = analyze_chapter(chapter, rom, cuts=analysis.cuts)
+        for model in ALL_MODELS:
+            was, now = analysis.zones[model], after.zones[model]
+            # Same partition of ALL nodes into zones, not just of anchors.
+            assert sorted(map(sorted, _by_value(was).values())) == sorted(
+                map(sorted, _by_value(now).values())
+            )
         moved += result.moved
     assert moved > 100
+
+
+def _by_value(mapping):
+    out = {}
+    for key, value in mapping.items():
+        out.setdefault(value, set()).add(key)
+    return out
+
+
+def _reach(graph, extra, start):
+    seen = {start}
+    stack = [start]
+    while stack:
+        node = stack.pop()
+        for nxt in (
+            set(graph.walk_edges.get(node, ()))
+            | graph.jump_edges.get(node, set())
+            | extra.get(node, set())
+        ):
+            if nxt not in seen:
+                seen.add(nxt)
+                stack.append(nxt)
+    return seen
+
+
+@pytest.mark.parametrize("seed", (3, 11))
+def test_default_layout_survives_any_passage_inside_a_screen(rom, seed):
+    """The point of the default: whatever the engine allows INSIDE a screen
+    that the collision model does not know about (a door that opens, a
+    hidden passage, a trick jump), the shuffled game stays equivalent.
+
+    Add random connections between regions of the same screen to both the
+    vanilla and the shuffled graph: who can reach whom must come out the
+    same, from every node, under every walk model.
+    """
+    vanilla = load_rom(ROM_PATH)
+    world = load_rom(ROM_PATH)
+    for chapter in world:
+        orig = vanilla.chapters[chapter.chapter_num]
+        before = analyze_chapter(orig, rom)
+        result = shuffle_chapter(chapter, rom, random.Random(seed))
+        assert result.verified and result.moved > 0
+        after = analyze_chapter(chapter, rom, cuts=before.cuts)
+        rng = random.Random(seed * 7 + chapter.chapter_num)
+        for model in (ALL_MODELS[0], ALL_MODELS[15], ALL_MODELS[16], ALL_MODELS[-1]):
+            g0, g1 = before.graphs[model], after.graphs[model]
+            nodes = g0.nodes()
+            assert nodes == g1.nodes()
+            for density in (0.0, 0.3, 1.0):
+                extra = {}
+                for idx, reg in g0.regions.items():
+                    for a in range(reg.count):
+                        for b in range(reg.count):
+                            if a != b and rng.random() < density:
+                                extra.setdefault((idx, a), set()).add((idx, b))
+                for start in rng.sample(nodes, min(60, len(nodes))):
+                    assert _reach(g0, extra, start) == _reach(g1, extra, start), (
+                        chapter.chapter_num, model.name, density, start
+                    )
 
 
 def test_cross_zone_moves_only_fillers_between_areas(rom):
@@ -263,7 +348,7 @@ def test_cross_zone_moves_only_fillers_between_areas(rom):
         orig = vanilla.chapters[chapter.chapter_num]
         analysis = analyze_chapter(orig, rom)
         baseline = walk_signature(orig, analysis, rom)
-        result = shuffle_chapter(chapter, rom, random.Random(9))
+        result = shuffle_chapter(chapter, rom, random.Random(9), cross_zone=True)
         assert result.verified and result.method == "search", result.problems
         assert verify_chapter(chapter, rom, baseline, analysis.cuts) == []
         after = analyze_chapter(chapter, rom, cuts=analysis.cuts)

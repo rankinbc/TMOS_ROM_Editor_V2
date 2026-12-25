@@ -105,6 +105,7 @@ OPPOSITE: Dict[str, str] = {
 }
 
 TYPE_SOLID = 0x0B
+TYPE_DOORWAY = 0x0C
 TYPE_STAIRS = frozenset({0x08, 0x09})
 #: Special terrain types the engine lets the player enter but which are
 #: hazardous or item-gated. Each is an optional capability of a WalkModel.
@@ -263,6 +264,16 @@ class ScreenRegions:
         }
 
 
+#: Cell offsets that join two walkable cells into one region: a step to a
+#: neighbour, or a jump. A jump carries the player exactly two cells in a
+#: straight line and only the landing cell is tested, so a one-cell-thick
+#: obstacle does not separate anything (confirmed on the running game).
+_REACH: Tuple[Tuple[int, int], ...] = (
+    (-1, 0), (1, 0), (0, -1), (0, 1),
+    (-2, 0), (2, 0), (0, -2), (0, 2),
+)
+
+
 def _regions_from_types(types: Sequence[int], free: FrozenSet[int]) -> ScreenRegions:
     region = [-1] * _CELLS
     count = 0
@@ -275,23 +286,11 @@ def _regions_from_types(types: Sequence[int], free: FrozenSet[int]) -> ScreenReg
         while stack:
             cell = stack.pop()
             r, c = divmod(cell, COLS)
-            if r > 1:
-                n = cell - COLS
-                if region[n] == -1 and types[n] in free:
-                    region[n] = count
-                    stack.append(n)
-            if r < ROWS - 1:
-                n = cell + COLS
-                if region[n] == -1 and types[n] in free:
-                    region[n] = count
-                    stack.append(n)
-            if c > 0:
-                n = cell - 1
-                if region[n] == -1 and types[n] in free:
-                    region[n] = count
-                    stack.append(n)
-            if c < COLS - 1:
-                n = cell + 1
+            for dr, dc in _REACH:
+                nr, nc = r + dr, c + dc
+                if not (1 <= nr < ROWS and 0 <= nc < COLS):
+                    continue
+                n = nr * COLS + nc
                 if region[n] == -1 and types[n] in free:
                     region[n] = count
                     stack.append(n)
@@ -304,14 +303,15 @@ def landing_regions(
 ) -> Tuple[int, ...]:
     """Regions a player placed on ``(row, col)`` ends up in: the cell's own
     region when it is walkable; otherwise nothing — or, with ``embedded``
-    landings, every walkable cell directly next to it."""
+    landings, every walkable cell one step or one jump away."""
     rid = reg.at(row, col)
     if rid >= 0:
         return (rid,)
     if not embedded:
         return ()
     out: List[int] = []
-    for r, c in ((row - 1, col), (row + 1, col), (row, col - 1), (row, col + 1)):
+    for dr, dc in _REACH:
+        r, c = row + dr, col + dc
         if 1 <= r < ROWS and 0 <= c < COLS:
             near = reg.at(r, c)
             if near >= 0 and near not in out:
