@@ -176,7 +176,7 @@ class LayoutSearch:
             st.regions = graph.regions
             for idx, reg in graph.regions.items():
                 st.exit_reg[idx] = {
-                    d: tuple(reg.at(r, c) for (r, c) in exit_cells(d))
+                    d: tuple(reg.exit_at(d, r, c) for (r, c) in exit_cells(d))
                     for d in DIRECTIONS
                 }
                 st.land[idx] = {

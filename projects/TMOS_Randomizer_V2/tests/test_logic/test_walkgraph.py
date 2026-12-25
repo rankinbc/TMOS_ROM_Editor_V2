@@ -12,10 +12,12 @@ from tmos_randomizer.logic.walkgraph import (
     COLS,
     LENIENT_MODEL,
     MINITILE_ATTR_TABLE,
+    OPTIONAL_TYPES,
     ROWS,
     STRICT_MODEL,
     TILE_TABLE,
     TYPE_SOLID,
+    WalkModel,
     arrival_cells,
     build_walk_graph,
     collision_types,
@@ -140,8 +142,67 @@ def test_lenient_model_reaches_at_least_strict(rom, world):
 
 
 def test_sixteen_terrain_models():
-    assert len(ALL_MODELS) == 32   # 16 terrain subsets x embedded on/off
-    assert ALL_MODELS[0] is STRICT_MODEL and ALL_MODELS[-1] is LENIENT_MODEL
+    # 16 terrain subsets x embedded on/off x edge rows read either way
+    assert len(ALL_MODELS) == 64
+    assert len(set(ALL_MODELS)) == 64
+    assert ALL_MODELS[0] is STRICT_MODEL and LENIENT_MODEL in ALL_MODELS
+    assert sum(1 for m in ALL_MODELS if not m.edge_rows) == 32
+
+
+def test_edge_rows_as_crossing_triggers():
+    """Measured on the running game: stepping into row 1 or row 11 crosses
+    to the neighbour at once (or is refused when there is none), so nobody
+    walks sideways along those rows or leaves sideways from them."""
+    from tmos_randomizer.logic.walkgraph import _regions_from_types
+
+    free = STRICT_MODEL.free_types
+    # Two rooms side by side, joined only by an open bottom row.
+    types = [0] * (ROWS * COLS)
+    for r in range(ROWS - 1):
+        types[r * COLS + 7] = types[r * COLS + 8] = TYPE_SOLID
+    generous = _regions_from_types(types, free, True)
+    engine = _regions_from_types(types, free, False)
+    assert generous.count == 1
+    assert engine.at(5, 0) != engine.at(5, 15)
+    # Each bottom cell belongs to the room that can step into it...
+    assert engine.at(ROWS - 1, 3) == engine.at(5, 0)
+    assert engine.at(ROWS - 1, 12) == engine.at(5, 15)
+    # ...and the two under the wall, which nobody can step or jump into,
+    # are nodes of their own.
+    under = {engine.at(ROWS - 1, 7), engine.at(ROWS - 1, 8)}
+    assert len(under) == 2 and -1 not in under
+    assert not under & {engine.at(5, 0), engine.at(5, 15)}
+
+    # A one-cell lip is jumped: the edge cell behind it is still an exit.
+    types = [0] * (ROWS * COLS)
+    types[(ROWS - 2) * COLS + 4] = TYPE_SOLID
+    engine = _regions_from_types(types, free, False)
+    assert engine.at(ROWS - 1, 4) == engine.at(ROWS - 3, 4)
+
+    # Nobody leaves sideways from row 1 or row 11; from other rows, yes.
+    assert engine.exit_at("right", ROWS - 1, COLS - 1) == -1
+    assert engine.exit_at("left", 1, 0) == -1
+    assert engine.exit_at("right", 5, COLS - 1) >= 0
+    assert engine.exit_at("down", ROWS - 1, 3) >= 0
+    assert generous.exit_at("right", ROWS - 1, COLS - 1) >= 0
+
+
+def test_edge_rows_never_join_separate_areas(rom, world):
+    """On every screen of the game, the two readings of rows 1 and 11
+    agree on which inner cells belong together; they differ only in which
+    edge cells are usable exits."""
+    for chapter in world:
+        for screen in chapter:
+            for extra in (frozenset(), frozenset(OPTIONAL_TYPES)):
+                a = screen_regions(rom, screen, WalkModel(extra, False, True))
+                b = screen_regions(rom, screen, WalkModel(extra, False, False))
+                pairs = set()
+                for r in range(2, ROWS - 1):
+                    for c in range(COLS):
+                        assert (a.at(r, c) >= 0) == (b.at(r, c) >= 0)
+                        if a.at(r, c) >= 0:
+                            pairs.add((a.at(r, c), b.at(r, c)))
+                assert len({x for x, _ in pairs}) == len(pairs) == len({y for _, y in pairs})
 
 
 def test_zones_cover_every_node(rom, world):

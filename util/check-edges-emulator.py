@@ -5,9 +5,15 @@ chapters and every side that has a neighbour:
 
   * compares the engine's live collision map (RAM $0500-$05BF) with the
     grid the randomizer builds from ROM;
-  * puts the player on exit cells, walks off the edge, and checks that the
-    game loads the screen named by the nav byte and places the player on
-    the cell the model predicts - also where that cell is solid.
+  * puts the player on cells of the outermost row or column, walks off the
+    edge, and checks that the game loads the screen named by the nav byte
+    and places the player on the cell the model predicts - also where that
+    cell is solid.
+
+The player is written straight onto the edge cell. In play the crossing
+happens as the player steps into that cell (knowledge/systems/collision.md,
+section 6), so this checks where a crossing leads, not whether the edge cell
+can be reached from inside the screen.
 
 Works on the original ROM and on randomized ROMs (each ROM is checked
 against its own nav bytes). Pass --vanilla to also report how many of the

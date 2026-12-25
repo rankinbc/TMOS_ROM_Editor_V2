@@ -42,9 +42,10 @@ different places, but only where they fit.
    When that holds, any route that existed in the original exists in the
    shuffled game and no new shortcut around a gate has appeared.
 4. **Under every reading of the rules.** Some things about the engine are
-   not fully decoded (which special terrain needs an item, exactly what
-   happens when you walk into a neighbour's wall). The rule is checked under
-   all 32 combinations of those unknowns and must hold in every one.
+   not fully decoded (which special terrain needs an item) and some were
+   modelled two ways to be safe (what a player can do after crossing into a
+   neighbour's wall; whether the top and bottom rows can be stood on). The
+   rule is checked under all 64 combinations and must hold in every one.
 5. **Checked from scratch.** The finished layout is re-analysed from the
    ROM data and compared with the original. The search that produced it is
    not trusted.
@@ -76,7 +77,12 @@ chapters (`reports/2026-12-25_emulator-walkgraph-validation.md`):
 * the engine's live collision map equals the one built from ROM;
 * every screen-edge crossing tested lands on the predicted cell, on the
   original ROM and on a shuffled ROM, including every re-wired edge tested;
-* walking into a solid cell is always refused (chapter 1).
+* walking into a solid cell is always refused (chapter 1);
+* every path the model says is open across a screen could be walked in the
+  game (1,904 side-to-side walks, original ROM), going around the objects
+  and enemies in the way;
+* 400,000 frames of random play on a shuffled ROM produced no unexpected
+  screen transition.
 
 ## How much moves, and how much it varies
 
@@ -118,13 +124,13 @@ does not do.
 * **No full playthrough has been done.** The guarantee is "equivalent to
   the original game's map", established by analysis and by emulator checks
   of the mechanics, not by playing a seed to the credits.
-* The emulator checks cover edge crossings and the collision map in all
-  five chapters; jumps, doors and free play were checked in chapter 1 only.
-  Screens that open a dialogue on entry could not be checked automatically.
-* Enemies and objects that block a path are not modelled. They stay on
-  their screen, so they block the same screen as before, but a blocker that
-  matters because of *where on the map* its screen sits is outside the
-  model.
+* The emulator checks cover the collision map, edge crossings, walking
+  through screens and free play in all five chapters; jumps and doors were
+  checked in chapter 1 only. 20 screens could not be entered by the test
+  harness.
+* Objects and enemies that stand in the way are not in the model. None was
+  found that closes a passage (see above), but passages over special
+  terrain (water and the like) were not walked.
 * Other features (shops, enemies, stats) are separate from this strategy.
   Shuffling items between shops is off by default because nothing checks
   that each chapter still sells what it needs.

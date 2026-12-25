@@ -22,30 +22,38 @@ from a hand-collected tile list:
   C+   doorway / passable
   ==== =====================================================
 
-* **Edge walks** follow bank 5 ``$AD65``: the player leaves a screen from an
-  *exit line* and lands on an *arrival line* of the neighbour::
+* **Edge walks** follow bank 5 ``$AD65``. The player crosses at the moment
+  they would step into the outermost row or column, and lands on an
+  *arrival line* of the neighbour (emulator-measured, 2026-12-25)::
 
-      right : stand in col 15 -> arrive col 0  (same row)
-      left  : stand in col 0  -> arrive col 15 (same row)
-      down  : stand in row 11 -> arrive row 2  (same col)
-      up    : stand in row 1  -> arrive row 10 (same col)
+      right : step into col 15 -> arrive col 0  (same row)
+      left  : step into col 0  -> arrive col 15 (same row)
+      down  : step into row 11 -> arrive row 2  (same col)
+      up    : step into row 1  -> arrive row 10 (same col)
 
-  Row 0 is never entered by walking (moving up from row 1 is the screen
-  boundary), so it is treated as unreachable.
+  With no neighbour on that side the step is refused. So rows 1 and 11 are
+  never stood on (``WalkModel.edge_rows`` = False is this reading; True is
+  the older one where they are ordinary rows, kept as a second opinion).
+  Columns 0 and 15 are stood on only after arriving there; on every screen
+  of the game each walkable cell in them has a walkable cell beside it or
+  one further in, so treating them as ordinary cells gives the same graph.
+  Row 0 is never entered at all.
 
 * The transition (bank 5 ``$AE4E``) adds a fixed delta to the position
-  byte and loads the neighbour — it does not test the arrival cell. Whether
-  a player who walks off facing a solid tile really ends up standing inside
-  it has not been confirmed in an emulator, so it is a model switch
-  (``WalkModel.embedded``): when on, such a landing can step out to any
-  free cell next to the arrival cell (or straight on through the far edge).
+  byte and loads the neighbour — it does not test the arrival cell: a
+  player who crosses facing a solid cell is placed inside it (confirmed in
+  the emulator in all five chapters). ``WalkModel.embedded`` models what
+  they can do from there: step or jump out to any free cell next to the
+  arrival cell (or straight on through the far edge). Both settings are
+  checked.
 
 * A nav byte of ``$FE`` on the edge the player walks off is a building door
   (Content byte = UI command); ``$FF`` is an invisible wall.
 
 The graph's nodes are ``(screen, region)`` pairs — a region being one
-4-connected walkable area inside a screen — so a screen split by a river or
-a locked door is correctly two nodes, not one.
+walkable area inside a screen, joined by steps and by jumps over a single
+cell — so a screen split by a river or a locked door is correctly two
+nodes, not one.
 
 Sources: RETMOS disassembly (bank 4 $825A tile_collision_lookup, bank 5
 $A970 / $A9E9 / $AD65 / $AE0B / $AE4E), randomizer_handoff.md section 1.
@@ -122,10 +130,16 @@ class WalkModel:
     ``extra``     special terrain types that count as walkable.
     ``embedded``  whether walking off an edge into a non-walkable arrival
                   cell still lets the player in (see module docstring).
+    ``edge_rows`` whether the top and bottom rows (1 and 11) can be stood
+                  on. In the engine they cannot: stepping into one crosses
+                  to the neighbour at once (emulator, 2026-12-25), so a
+                  player never walks sideways along them. ``True`` is the
+                  older, more generous reading, kept as a second opinion.
     """
 
     extra: FrozenSet[int] = frozenset()
     embedded: bool = False
+    edge_rows: bool = True
 
     @property
     def free_types(self) -> FrozenSet[int]:
@@ -136,21 +150,29 @@ class WalkModel:
         base = "strict" if not self.extra else (
             "+" + "".join(f"{t:X}" for t in sorted(self.extra))
         )
-        return base + ("~embedded" if self.embedded else "")
+        return (
+            base
+            + ("~embedded" if self.embedded else "")
+            + ("" if self.edge_rows else "~triggerrows")
+        )
 
 
 #: Every combination of optional terrain, with and without embedded
-#: landings. A layout that preserves the walk graph under ALL of them
-#: preserves it no matter which specials are really passable, which item
-#: unlocks them, or how the engine treats a blocked arrival cell.
+#: landings, with the top and bottom rows read either way. A layout that
+#: preserves the walk graph under ALL of them preserves it no matter which
+#: specials are really passable, which item unlocks them, or how the engine
+#: treats a blocked arrival cell.
 ALL_MODELS: Tuple[WalkModel, ...] = tuple(
-    WalkModel(frozenset(combo), embedded)
+    WalkModel(frozenset(combo), embedded, edge_rows)
+    for edge_rows in (True, False)
     for embedded in (False, True)
     for n in range(len(OPTIONAL_TYPES) + 1)
     for combo in combinations(OPTIONAL_TYPES, n)
 )
 STRICT_MODEL = ALL_MODELS[0]
-LENIENT_MODEL = ALL_MODELS[-1]
+#: The most generous reading: every special terrain, embedded landings,
+#: edge rows walkable.
+LENIENT_MODEL = WalkModel(frozenset(OPTIONAL_TYPES), True, True)
 
 
 def is_stair_event(event: int) -> bool:
@@ -252,8 +274,23 @@ class ScreenRegions:
     types: Tuple[int, ...]
     region: List[int]
     count: int
+    #: False when rows 1 and 11 only trigger the crossing (WalkModel.edge_rows)
+    edge_rows: bool = True
 
     def at(self, row: int, col: int) -> int:
+        return self.region[row * COLS + col]
+
+    def exit_at(self, direction: str, row: int, col: int) -> int:
+        """Region that can walk off the screen in ``direction`` from the
+        exit cell ``(row, col)``, or -1. Differs from :meth:`at` only when
+        rows 1 and 11 cannot be stood on: then nobody leaves sideways from
+        them."""
+        if (
+            not self.edge_rows
+            and direction in ("left", "right")
+            and row in (1, ROWS - 1)
+        ):
+            return -1
         return self.region[row * COLS + col]
 
     def stair_regions(self) -> Set[int]:
@@ -274,11 +311,14 @@ _REACH: Tuple[Tuple[int, int], ...] = (
 )
 
 
-def _regions_from_types(types: Sequence[int], free: FrozenSet[int]) -> ScreenRegions:
+def _regions_from_types(
+    types: Sequence[int], free: FrozenSet[int], edge_rows: bool = True
+) -> ScreenRegions:
     region = [-1] * _CELLS
     count = 0
     # Row 0 is never entered by walking (see module docstring).
-    for start in range(COLS, _CELLS):
+    top, bottom = (1, ROWS) if edge_rows else (2, ROWS - 1)
+    for start in range(top * COLS, bottom * COLS):
         if region[start] != -1 or types[start] not in free:
             continue
         region[start] = count
@@ -288,14 +328,35 @@ def _regions_from_types(types: Sequence[int], free: FrozenSet[int]) -> ScreenReg
             r, c = divmod(cell, COLS)
             for dr, dc in _REACH:
                 nr, nc = r + dr, c + dc
-                if not (1 <= nr < ROWS and 0 <= nc < COLS):
+                if not (top <= nr < bottom and 0 <= nc < COLS):
                     continue
                 n = nr * COLS + nc
                 if region[n] == -1 and types[n] in free:
                     region[n] = count
                     stack.append(n)
         count += 1
-    return ScreenRegions(types=tuple(types), region=region, count=count)
+    if not edge_rows:
+        # Rows 1 and 11 are never stood on: stepping (or jumping) into one
+        # crosses to the neighbour. A walkable cell there belongs to whoever
+        # can step into it from the row inside, or jump into it from the
+        # row behind that; otherwise it is a node of its own (a doorway
+        # behind a shut door, say).
+        for row, inner, behind in ((1, 2, 3), (ROWS - 1, ROWS - 2, ROWS - 3)):
+            for c in range(COLS):
+                cell = row * COLS + c
+                if types[cell] not in free:
+                    continue
+                for src in (inner, behind):
+                    rid = region[src * COLS + c]
+                    if rid != -1:
+                        region[cell] = rid
+                        break
+                else:
+                    region[cell] = count
+                    count += 1
+    return ScreenRegions(
+        types=tuple(types), region=region, count=count, edge_rows=edge_rows
+    )
 
 
 def landing_regions(
@@ -327,7 +388,7 @@ def screen_regions(
     types = collision_types(
         rom_data, screen.top_tiles, screen.bottom_tiles, screen.datapointer
     )
-    return _regions_from_types(types, model.free_types)
+    return _regions_from_types(types, model.free_types, model.edge_rows)
 
 
 # ---------------------------------------------------------------------------
@@ -500,7 +561,7 @@ def build_walk_graph(
             exits = exit_cells(direction)
             if target == NAV_BUILDING_ENTRANCE:
                 for (r, c) in exits:
-                    rid = reg.at(r, c)
+                    rid = reg.exit_at(direction, r, c)
                     if rid >= 0:
                         door_regions.add(rid)
                 continue
@@ -520,7 +581,7 @@ def build_walk_graph(
                     beyond = -1
             beyond_cells = arrival_cells(direction)
             for i, ((r, c), (ar, ac)) in enumerate(zip(exits, arrivals)):
-                rid = reg.at(r, c)
+                rid = reg.exit_at(direction, r, c)
                 if rid < 0:
                     continue
                 for t_rid in landing_regions(t_reg, ar, ac, embedded):

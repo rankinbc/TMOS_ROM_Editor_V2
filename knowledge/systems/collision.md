@@ -132,14 +132,43 @@ tolerate extra passages inside a screen (the randomizer's default does; see
 Bank 5 `$AD65` / `$AE4E`. Nav bytes are copied to RAM `$B4-$B7`
 (right, left, down, up); the current screen is `$AB`, the previous one `$94`.
 
-| Direction | Leave from | Arrive at |
-|-----------|------------|-----------|
-| right | column 15 | column 0, same row |
-| left | column 0 | column 15, same row |
-| down | row 11 | **row 2**, same column |
-| up | row 1 | **row 10**, same column |
+The player crosses **at the moment they would step into the outermost row or
+column**, not after standing on it:
 
-Row 0 is never entered. `$FF` in a nav byte is a wall, `$FE` a building door.
+| Direction | Crosses when stepping into | Arrives at |
+|-----------|----------------------------|------------|
+| right | column 15 (X would reach 248) | column 0, same row |
+| left | column 0 (X would reach 8) | column 15, same row |
+| down | **row 11** (Y would reach 184) | **row 2**, same column |
+| up | **row 1** (Y would reach 24) | **row 10**, same column |
+
+Frame logs (chapter 1, screens `0x18` / `0x15`): walking down from row 10,
+Y runs 168..183 and the next frame the player is on the lower screen at
+Y = 40; walking right from column 13, X runs 216..247 and the next frame is
+X = 8 on the right-hand screen; likewise left (X 40..9, then 248) and up
+(Y 56..25, then 168).
+
+Consequences:
+
+* **Rows 1 and 11 are never stood on.** With a neighbour, stepping into them
+  crosses; with `$FF` on that side the step is refused (walking up on `0x18`,
+  which has no upper neighbour, stops at row 2). Nobody walks sideways along
+  them. Row 0 is never entered either. The playfield is rows 2-10.
+* **Columns 0 and 15 are stood on only after arriving there** from the
+  neighbour. From there the player can walk up and down the column, step
+  inward, or press outward to cross straight back.
+* The step into the edge cell goes through the normal walk check, so the
+  edge cell must not be solid. A jump from two cells in also crosses (seen once: Down + A from row 9).
+* `$0605` holds the last cell the player was *aligned* on (it changes when
+  the pixel position reaches `cell * 16 + 8`, in every direction).
+
+`$FF` in a nav byte is a wall, `$FE` a building door.
+
+On all 739 screens the edge rows and columns never join two interior areas
+that are otherwise separate, and every walkable cell of columns 0 and 15 has
+a walkable cell beside it or one further in. 138 walkable cells of rows 1
+and 11 (47 screens) have solid cells behind them and cannot be reached from
+inside, for example a doorway behind a shut door (section 5).
 
 **The arrival cell is not tested for collision.** `$AE4E` adds the delta and
 stores the new screen; if the neighbour has a wall where the player comes in,
@@ -155,18 +184,15 @@ they can step (or jump) to any walkable cell next to them.
 (Screens whose Event byte opens a dialogue on entry freeze input and were left
 out of the automated checks.)
 
-### Column 15 and the facing direction
+### Placing a player in column 15 by RAM write
 
-A player standing in column 15 who last walked **right** crosses to the right
-neighbour on the next step, whatever direction is pressed: 14 of 14 trials
-holding Up and 11 of 11 holding Down, and the same again starting one row in
-(rows 2 and 10), so it is not a corner effect.
-After last walking left the same cells cross up or down as pressed (12 of 12).
-Both crossings are ordinary edge transitions to the predicted cell, so this
-changes which button gets you there, not where you can go. Not tested: the
-mirror cases (column 0 facing left, rows 1 and 11 facing up or down).
-Confidence: MEDIUM (observed with a player placed by RAM write; mechanism not
-read from the disassembly).
+A player *written* into column 15 after last walking right crosses to the
+right on the next step, whatever direction is pressed (14 of 14 holding Up,
+11 of 11 holding Down, and the same from rows 2 and 10); after last walking
+left the same cells behave normally (12 of 12). This is the rule above seen
+from an impossible state: walking right into column 15 always crosses, so the
+engine never has a player standing there facing right. It matters to test
+harnesses, not to play.
 
 ### Reaching other chapters in an emulator
 
@@ -183,5 +209,5 @@ chapters 2-5). Confidence: HIGH.
 |----------|----------------|
 | What opens a shut dungeon door from inside the room | static reachability inside dungeons |
 | Effects of special terrain `$3 $5 $6 $7` | which item makes them safe |
-| Blocking entities (NPCs, boulders) from the ObjectSet | they can close a passage the grid shows as open |
+| Blocking entities (NPCs, boulders) from the ObjectSet | they can stand on a path; in 1,904 side-to-side walks across screens (all chapters, plain ground) none closed a passage, but they are not decoded |
 | Jumps, doors and free play in chapters 2-5 | edge crossings and the collision map were checked in all five chapters; the jump, door and random-walk experiments were run in chapter 1 only |
