@@ -54,10 +54,14 @@ across 115 chapter 1 screens: all refused.
 |-----|---------|
 | `$0602` | player Y in pixels |
 | `$0603` | player X in pixels |
-| `$0605` | grid cell: **high nibble = row, low nibble = column**, row = `(Y - 8) >> 4`, col = `(X - 8) >> 4` |
+| `$0605` | grid cell: **high nibble = row, low nibble = column** |
 | `$0601` | state / facing |
 
-`$0605` is the cell under the player's feet. RETMOS labels the routine at
+A player standing on a cell is at `Y = row * 16 + 8`, `X = col * 16 + 8`.
+While walking (1 px per frame) `$0605` keeps the last cell the player was
+aligned on and changes when the pixel position reaches the next cell's
+aligned value: walking left from column 2, it still reads column 2 at
+X = 39 and reads column 1 at X = 24. RETMOS labels the routine at
 bank 4 `$826B` "hi4 = Xcol lo4 = Yrow"; the code and the emulator both say
 the opposite (see `_meta/conflicts.md`, CONFLICT-003).
 
