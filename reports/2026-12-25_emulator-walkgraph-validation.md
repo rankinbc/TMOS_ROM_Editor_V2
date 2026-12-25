@@ -172,6 +172,14 @@ and were not walked (that the game also blocks them was not tested).
 So no object or enemy was found that closes a passage the collision grid
 shows as open.
 
+**Randomized ROM** (seed 3000, default settings, final code; from disk it
+differs from the original in nav bytes and shop prices only and is
+equivalent under all 64 walk models). The same test gave the same totals:
+1,904 pairs, 1,842 straight, 24 on a second try, 38 after going around
+something, 0 not walkable. 860 of the 1,842 first-time walks left over an
+edge the randomizer re-wired (516 distinct re-wired edges), and each arrived
+on the new neighbour.
+
 **The edge rule this test uncovered.** The first version failed on almost
 every path, because the player crossed one step earlier than the model said.
 Frame logs show the crossing happens as the player steps *into* the outermost
