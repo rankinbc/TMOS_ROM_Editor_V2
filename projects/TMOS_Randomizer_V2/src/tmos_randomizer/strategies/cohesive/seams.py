@@ -15,6 +15,11 @@ when it is cell-for-cell the seam the designers drew at that very map
 position (``grandfathered``), which is what keeps the vanilla exceptions
 (one-way ledges, cave mouths, town gates) usable.
 
+A map position with nothing on one side (nav ``$FF``) only takes a screen
+whose edge on that side is closed, or one that faced nothing there in
+vanilla as well (``wall_ok``) — so no opening ever leads nowhere unless the
+designers drew it that way.
+
 Terrain classes come from the engine's own collision table (see
 ``logic.walkgraph``): solid, free, or one of the special types 3/5/6/7.
 """
@@ -24,6 +29,7 @@ from __future__ import annotations
 from typing import Dict, List, Sequence, Tuple
 
 from ...core.chapter import Chapter
+from ...core.constants import NAV_BLOCKED
 from ...logic.walkgraph import (
     COLS,
     DIRECTIONS,
@@ -36,7 +42,7 @@ from ...logic.walkgraph import (
 
 __all__ = [
     "FREE", "SOLID", "SeamProfile", "seam_profiles", "seam_mismatch",
-    "clean_seam", "seam_ok", "seam_problems",
+    "clean_seam", "seam_ok", "seam_problems", "closed_side", "wall_ok",
 ]
 
 FREE = 0
@@ -136,6 +142,22 @@ def seam_ok(
     return clean_seam(direction, src, dst, tolerance)
 
 
+#: index of the exit line inside each side's profile tuple
+_EXIT_LINE = {"right": 0, "left": 0, "down": 1, "up": 0}
+
+
+def closed_side(profile: SeamProfile, direction: str) -> bool:
+    """No cell of this edge can be walked off under any terrain model."""
+    return all(c == SOLID for c in profile[direction][_EXIT_LINE[direction]])
+
+
+def wall_ok(direction: str, profile: SeamProfile, was_wall: bool) -> bool:
+    """May a screen sit at a map position that has nothing on this side?
+    Yes when its edge is closed, or when it faced nothing there in vanilla
+    too (map borders: shoreline, cliff face, ...)."""
+    return was_wall or closed_side(profile, direction)
+
+
 def seam_problems(
     profiles: Dict[int, SeamProfile],
     nav_before: Dict[int, Dict[str, int]],
@@ -149,6 +171,13 @@ def seam_problems(
     for slot, dirs in nav_before.items():
         for d in DIRECTIONS:
             target = dirs[d]
+            if target == NAV_BLOCKED:
+                piece = screen_at[slot]
+                if not wall_ok(d, profiles[piece], nav_before[piece][d] == NAV_BLOCKED):
+                    problems.append(
+                        f"seam 0x{piece:02X} -{d}-> nothing: an opening leads nowhere"
+                    )
+                continue
             if not (0 <= target < total):
                 continue
             a, b = screen_at[slot], screen_at[target]

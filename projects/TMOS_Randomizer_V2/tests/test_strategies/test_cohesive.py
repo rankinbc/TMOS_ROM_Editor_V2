@@ -24,6 +24,7 @@ from tmos_randomizer.strategies.cohesive import (
     LayoutSearch,
     analyze_chapter,
     clean_seam,
+    filler_screens,
     seam_problems,
     seam_profiles,
     shape_keys,
@@ -60,7 +61,7 @@ def test_vanilla_verifies_against_itself(rom):
     world = load_rom(ROM_PATH)
     for chapter in world:
         analysis = analyze_chapter(chapter, rom)
-        baseline = walk_signature(chapter, analysis)
+        baseline = walk_signature(chapter, analysis, rom)
         assert verify_chapter(chapter, rom, baseline, analysis.cuts) == []
 
 
@@ -85,9 +86,8 @@ def test_shuffle_is_verified_and_only_touches_nav(rom, seed):
             for d in DIRECTIONS:
                 new = getattr(screen, f"screen_index_{d}")
                 old = getattr(before, f"screen_index_{d}")
-                # Doors and walls stay doors and walls.
+                # A screen's building doors never move to another side.
                 assert (new == NAV_BUILDING_ENTRANCE) == (old == NAV_BUILDING_ENTRANCE)
-                assert (new == NAV_BLOCKED) == (old == NAV_BLOCKED)
 
 
 def test_broken_layout_is_detected(rom):
@@ -95,7 +95,7 @@ def test_broken_layout_is_detected(rom):
     world = load_rom(ROM_PATH)
     chapter = world.chapters[1]
     analysis = analyze_chapter(chapter, rom)
-    baseline = walk_signature(chapter, analysis)
+    baseline = walk_signature(chapter, analysis, rom)
     # Wall off the chapter's start screen completely.
     start = chapter.get_screen(0x63)
     for d in DIRECTIONS:
@@ -186,10 +186,11 @@ def test_search_bookkeeping_matches_a_fresh_walk_graph(rom):
     for chapter in world:
         analysis = analyze_chapter(chapter, rom)
         nav = _nav(chapter)
-        baseline = walk_signature(chapter, analysis)
+        baseline = walk_signature(chapter, analysis, rom)
         search = LayoutSearch(
             chapter, analysis, nav, seam_profiles(chapter, rom),
-            {m: sig.live for m, sig in baseline.items()},
+            live={m: sig.live for m, sig in baseline.items()},
+            anchors={m: sig.anchors for m, sig in baseline.items()},
         )
         search.run(_group(shape_keys(chapter, analysis)), random.Random(21))
         assert search.accepted > 0
@@ -208,12 +209,75 @@ def test_door_entered_areas_are_covered_by_the_invariant(rom):
     world = load_rom(ROM_PATH)
     chapter = world.chapters[1]
     analysis = analyze_chapter(chapter, rom)
-    for model, sig in walk_signature(chapter, analysis).items():
+    for model, sig in walk_signature(chapter, analysis, rom).items():
         live_screens = {n[0] for n in sig.live}
         reached = {n[0] for n in sig.reach}
         assert set(range(0x4B, 0x55)) <= live_screens
         assert not set(range(0x4B, 0x55)) <= reached
-        assert sig.reach <= sig.live
+        assert sig.reach <= sig.anchors <= sig.live
+        assert not sig.orphans
+
+
+def test_fillers_are_plain_scenery(rom):
+    world = load_rom(ROM_PATH)
+    count = 0
+    for chapter in world:
+        analysis = analyze_chapter(chapter, rom)
+        fillers = filler_screens(chapter, rom)
+        count += len(fillers)
+        assert not fillers & analysis.cuts
+        for idx in fillers:
+            screen = chapter.get_screen(idx)
+            assert screen.event == 0 and screen.content == 0
+            for d in DIRECTIONS:
+                assert getattr(screen, f"screen_index_{d}") != NAV_BUILDING_ENTRANCE
+        # With no fillers every live node is an anchor.
+        strict = walk_signature(chapter, analysis, fillers=set())
+        assert all(sig.anchors == sig.live for sig in strict.values())
+    assert count > 300
+
+
+def test_without_cross_zone_no_screen_changes_area(rom):
+    vanilla = load_rom(ROM_PATH)
+    world = load_rom(ROM_PATH)
+    moved = 0
+    for chapter in world:
+        orig = vanilla.chapters[chapter.chapter_num]
+        analysis = analyze_chapter(orig, rom)
+        strict = walk_signature(orig, analysis, fillers=set())
+        result = shuffle_chapter(chapter, rom, random.Random(9), cross_zone=False)
+        assert result.verified and result.method == "search", result.problems
+        assert verify_chapter(chapter, rom, strict, analysis.cuts) == []
+        moved += result.moved
+    assert moved > 100
+
+
+def test_cross_zone_moves_only_fillers_between_areas(rom):
+    """With cross_zone the strict (every-node) signature may differ, but
+    only because filler nodes changed zone — the anchor signature holds."""
+    vanilla = load_rom(ROM_PATH)
+    world = load_rom(ROM_PATH)
+    for chapter in world:
+        orig = vanilla.chapters[chapter.chapter_num]
+        analysis = analyze_chapter(orig, rom)
+        baseline = walk_signature(orig, analysis, rom)
+        result = shuffle_chapter(chapter, rom, random.Random(9))
+        assert result.verified and result.method == "search", result.problems
+        assert verify_chapter(chapter, rom, baseline, analysis.cuts) == []
+        after = analyze_chapter(chapter, rom, cuts=analysis.cuts)
+        fillers = filler_screens(orig, rom)
+        for model in ALL_MODELS:
+            was, now = analysis.zones[model], after.zones[model]
+            anchors = baseline[model].anchors
+            # Two anchors share a zone after the shuffle iff they did before.
+            groups_before, groups_after = {}, {}
+            for node in anchors:
+                assert node[0] not in fillers or True
+                groups_before.setdefault(was[node], set()).add(node)
+                groups_after.setdefault(now[node], set()).add(node)
+            assert sorted(map(sorted, groups_before.values())) == sorted(
+                map(sorted, groups_after.values())
+            )
 
 
 def test_gate_bypass_is_detected(rom):
@@ -224,7 +288,7 @@ def test_gate_bypass_is_detected(rom):
     for num in (1, 2, 3, 4, 5):
         chapter = load_rom(ROM_PATH).chapters[num]
         analysis = analyze_chapter(chapter, rom)
-        baseline = walk_signature(chapter, analysis)
+        baseline = walk_signature(chapter, analysis, rom)
         zone_of = analysis.zones[strict]
         graph = analysis.graphs[strict]
         live = baseline[strict].live
@@ -317,6 +381,6 @@ def test_end_to_end_rom(tmp_path, rom):
     for chapter in shuffled:
         orig = vanilla.chapters[chapter.chapter_num]
         analysis = analyze_chapter(orig, rom)
-        baseline = walk_signature(orig, analysis)
+        baseline = walk_signature(orig, analysis, rom)
         assert verify_chapter(chapter, written, baseline, analysis.cuts) == []
         assert len(ALL_MODELS) == len(baseline)

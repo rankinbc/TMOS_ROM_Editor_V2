@@ -38,12 +38,17 @@ general:
 
 cohesive:
   match_look: true          # only swap screens sharing palette + area
+                            # (false moves ~8% more screens but mixes biomes)
   intensity: 1.0            # 0-1: share of candidate screens shuffled
   method: "search"          # "search" (default) or "exact" (identical edges only)
   # How many 16px cells of a NEW seam may fail to line up. 0 = as tidy as
   # vanilla. Raising it (e.g. 4) moves more screens at the cost of looks —
   # finishability is verified separately and is never affected.
   seam_tolerance: 0
+  # Let plain scenery screens (no door, stairway, event or content) move
+  # between areas. Doors, stairways, story screens and gates always keep
+  # exactly the vanilla area structure either way.
+  cross_zone: true
 
 # ==============================================================================
 # SECTION STRUCTURE

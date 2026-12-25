@@ -78,6 +78,7 @@ class CohesiveStrategy(RandomizationStrategy):
         intensity = getattr(cfg, "intensity", 1.0)
         method = getattr(cfg, "method", "search")
         seam_tolerance = getattr(cfg, "seam_tolerance", 0)
+        cross_zone = getattr(cfg, "cross_zone", True)
         wanted = set(self.config.general.chapters or [])
 
         before = {
@@ -105,6 +106,7 @@ class CohesiveStrategy(RandomizationStrategy):
                 intensity=intensity,
                 method=method,
                 seam_tolerance=seam_tolerance,
+                cross_zone=cross_zone,
             )
         self._last_shuffles = shuffles
 

@@ -18,17 +18,22 @@ How it stays finishable — the *zone invariant*:
    locked door, hidden passage, stairway, time door, one-way drop or story
    screen in between. Story / scripted screens ("cuts") are never moved and
    never part of a zone.
-3. A shuffled layout is accepted only if, under every terrain model,
+3. Screens with anything on them — a building door, a stairway (either
+   end), a warp target, the respawn point, any Event/Content byte — are
+   **anchors**. Plain scenery screens are **filler**.
+4. A shuffled layout is accepted only if, under every walk model,
 
-   * exactly the same nodes are reachable from the chapter start,
-   * the reachable zones are exactly the vanilla zones (same members), and
-   * the zone -> zone links are exactly the vanilla links.
+   * the anchors are grouped into zones exactly as in vanilla,
+   * the zone -> zone links are exactly the vanilla links,
+   * every filler region is part of one of those zones (nothing dangles,
+     nothing is sealed off), and no walled-in pocket has been opened.
 
-   So every gate still separates the same two zones, every door, NPC, item,
-   boss and stairway is still in the zone it started in, and no shortcut
-   or dead pocket exists that vanilla does not have. Anything reachable in
-   vanilla with a given set of items is reachable in the shuffle with the
-   same set.
+   So every gate still separates the same two areas, every door, NPC, item,
+   boss and stairway is still in the area it started in, and no shortcut
+   exists that vanilla does not have. Anything reachable in vanilla with a
+   given set of items is reachable in the shuffle with the same set. A
+   filler screen may end up in a different area than it started in — that
+   changes the scenery of the area, not what it connects to.
 
 How it stays cohesive: every connection must satisfy the seam rule in
 ``seams`` (openings meet openings, walls meet walls), and screens only
@@ -53,7 +58,13 @@ from dataclasses import dataclass, field
 from typing import Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 from ...core.chapter import Chapter
-from ...core.constants import NAV_BLOCKED, NAV_BUILDING_ENTRANCE
+from ...core.constants import (
+    CHAPTER_RESPAWN_SCREENS,
+    NAV_BLOCKED,
+    NAV_BUILDING_ENTRANCE,
+    WARP_DEST_SLOTS_PER_GROUP,
+    WARP_DEST_TABLE,
+)
 from ...logic.walkgraph import (
     ALL_MODELS,
     DIRECTIONS,
@@ -83,6 +94,8 @@ __all__ = [
     "verify_chapter",
     "walk_signature",
     "live_nodes",
+    "filler_screens",
+    "anchor_nodes",
 ]
 
 Node = Tuple[int, int]
@@ -268,17 +281,24 @@ def shape_keys(
     *,
     match_look: bool = True,
 ) -> Dict[int, Optional[tuple]]:
-    """Candidate key for the layout search: connection shape + look only.
+    """Candidate key for the layout search: where the building doors are,
+    plus the look. Two screens with the same shape key *may* trade places;
+    whether a given trade is kept is decided by the seam rule and the zone
+    invariant.
 
-    Two screens with the same shape key *may* trade places; whether a given
-    trade is kept is decided by the seam rule and the zone invariant. The
-    same screens are pinned (``None``) as in :func:`slot_keys`.
+    Unlike :func:`slot_keys` this does not tell a side with a neighbour from
+    a side with nothing beyond it — ``seams.wall_ok`` decides that case by
+    case. The same screens are pinned (``None``) as in :func:`slot_keys`.
     """
     exact = slot_keys(chapter, analysis, match_look=match_look)
-    return {
-        idx: None if key is None else (key[0], key[1], key[3])
-        for idx, key in exact.items()
-    }
+    out: Dict[int, Optional[tuple]] = {}
+    for idx, key in exact.items():
+        if key is None:
+            out[idx] = None
+            continue
+        sides = tuple("open" if k in ("nav", "wall") else k for k in key[0])
+        out[idx] = (sides, key[3])
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +366,7 @@ def shuffle_chapter(
     intensity: float = 1.0,
     method: str = "search",
     seam_tolerance: int = 0,
+    cross_zone: bool = True,
     analysis: Optional[ChapterAnalysis] = None,
 ) -> ChapterShuffle:
     """Shuffle ``chapter`` in place (nav bytes only) and verify the result.
@@ -354,7 +375,8 @@ def shuffle_chapter(
     ``"exact"`` (identical-edge groups only). ``intensity`` (0-1) is the
     share of candidates that get shuffled. ``seam_tolerance`` is how many
     cells of a new seam may break the seam rule (0 = as tidy as vanilla;
-    higher trades looks for variety, never finishability).
+    higher trades looks for variety, never finishability). ``cross_zone``
+    lets plain scenery screens move between areas (see module docstring).
 
     A layout that fails verification is discarded; the next generator is
     tried and, failing all, the chapter is left exactly as it was
@@ -365,7 +387,10 @@ def shuffle_chapter(
     total = chapter.screen_count
     analysis = analysis or analyze_chapter(chapter, rom_data)
     nav_before = _nav(chapter)
-    baseline = walk_signature(chapter, analysis)
+    baseline = walk_signature(
+        chapter, analysis, rom_data,
+        fillers=None if cross_zone else set(),
+    )
     profiles = seam_profiles(chapter, rom_data)
     identity = {idx: idx for idx in range(total)}
 
@@ -376,9 +401,12 @@ def shuffle_chapter(
         groups = _group(shape_keys(chapter, analysis, match_look=match_look))
         result.groups = len(groups)
         result.movable = sum(len(g) for g in groups)
-        live = {model: sig.live for model, sig in baseline.items()}
         search = LayoutSearch(
-            chapter, analysis, nav_before, profiles, live, seam_tolerance
+            chapter, analysis, nav_before, profiles,
+            live={model: sig.live for model, sig in baseline.items()},
+            anchors={model: sig.anchors for model, sig in baseline.items()},
+            seam_tolerance=seam_tolerance,
+            cross_zone=cross_zone,
         )
         search.run(groups, rng, intensity=intensity)
         result.proposals = search.proposals
@@ -486,60 +514,118 @@ def live_nodes(
     return frozenset(live)
 
 
+def filler_screens(chapter: Chapter, rom_data: bytes) -> Set[int]:
+    """Plain scenery: screens with no Event, no Content, no building door,
+    that no stairway or warp leads to and that are not the respawn point.
+    Which area such a screen belongs to carries no meaning for the game."""
+    total = chapter.screen_count
+    targets: Set[int] = set()
+    for screen in chapter:
+        if screen.event & 0x40:                       # stairway destination
+            targets.add(screen.content)
+    off = WARP_DEST_TABLE + (chapter.chapter_num - 1) * WARP_DEST_SLOTS_PER_GROUP
+    targets.update(rom_data[off: off + WARP_DEST_SLOTS_PER_GROUP])
+    targets.add(CHAPTER_RESPAWN_SCREENS[chapter.chapter_num - 1])
+    targets.add(0)                                    # start_nodes() fallback
+    out: Set[int] = set()
+    for screen in chapter:
+        idx = screen.relative_index
+        if screen.event != 0x00 or screen.content != 0x00 or idx in targets:
+            continue
+        nav = [getattr(screen, f"screen_index_{d}") for d in DIRECTIONS]
+        if NAV_BUILDING_ENTRANCE in nav:
+            continue
+        if any(not (0 <= t < total) and t != NAV_BLOCKED for t in nav):
+            continue                                  # odd pointer: leave alone
+        out.add(idx)
+    return out
+
+
+def anchor_nodes(
+    zone_of: Dict[Node, int],
+    live: FrozenSet[Node],
+    fillers: Set[int],
+) -> FrozenSet[Node]:
+    """Live nodes whose zone membership must not change: everything on a
+    non-filler screen, plus every node of a zone that would otherwise have
+    no anchor at all (so that each live zone is identified by its anchors)."""
+    anchors = {node for node in live if node[0] not in fillers}
+    anchored_zones = {zone_of[node] for node in anchors}
+    anchors.update(node for node in live if zone_of[node] not in anchored_zones)
+    return frozenset(anchors)
+
+
 @dataclass(frozen=True)
 class Signature:
     """What must not change under one walk model."""
 
     live: FrozenSet[Node]                    # nodes the invariant covers
-    reach: FrozenSet[Node]                   # reachable from the chapter start
-    zones: FrozenSet[FrozenSet[Node]]        # live zones, as node sets
+    anchors: FrozenSet[Node]                 # nodes that must keep their zone
+    reach: FrozenSet[Node]                   # anchors reachable from the start
+    zones: FrozenSet[FrozenSet[Node]]        # anchors grouped by zone
     links: FrozenSet[Tuple[Node, Node]]      # zone -> zone links (by anchor)
     doors: FrozenSet[Node]                   # live building doors
+    orphans: FrozenSet[Node]                 # live nodes in no anchored zone
 
 
 def walk_signature(
     chapter: Chapter,
     analysis: ChapterAnalysis,
-    live: Optional[Dict[WalkModel, FrozenSet[Node]]] = None,
+    rom_data: Optional[bytes] = None,
+    *,
+    like: Optional[Dict[WalkModel, Signature]] = None,
+    fillers: Optional[Set[int]] = None,
 ) -> Dict[WalkModel, Signature]:
-    """Per walk model: the live zones, the links between them, everything
-    reachable from the chapter start and the usable building doors.
+    """Per walk model: how the anchors are grouped into zones, the links
+    between zones, the anchors reachable from the chapter start and the
+    usable building doors.
 
-    ``live`` is the set of nodes the comparison covers; it is derived from
-    ``analysis`` itself when omitted (do that for vanilla, then pass the
-    vanilla sets when signing a shuffled layout).
+    For the vanilla chapter pass ``rom_data`` (to tell filler from anchors)
+    or an explicit ``fillers`` set — an empty set makes every screen an
+    anchor, i.e. no screen may change zone at all. For a shuffled chapter
+    pass ``like`` = the vanilla signature: which nodes are live and which
+    are anchors is a property of the screens themselves and is taken from
+    there.
     """
+    if like is None and fillers is None:
+        if rom_data is None:
+            raise ValueError("walk_signature needs rom_data, fillers or like")
+        fillers = filler_screens(chapter, rom_data)
     sig: Dict[WalkModel, Signature] = {}
     for model in ALL_MODELS:
         graph = analysis.graphs[model]
         zone_of = analysis.zones[model]
-        alive = (
-            live[model] if live is not None
-            else live_nodes(chapter, graph, zone_of, analysis.cuts)
-        )
-        reach = frozenset(graph.reachable_from(graph.start_nodes(chapter)))
+        if like is not None:
+            live, anchors = like[model].live, like[model].anchors
+        else:
+            live = live_nodes(chapter, graph, zone_of, analysis.cuts)
+            anchors = anchor_nodes(zone_of, live, fillers)
+
         by_zone: Dict[int, List[Node]] = {}
-        for node in alive:
+        for node in anchors:
             by_zone.setdefault(zone_of[node], []).append(node)
-        anchor = {zone: min(nodes) for zone, nodes in by_zone.items()}
+        name = {zone: min(nodes) for zone, nodes in by_zone.items()}
+        orphans = frozenset(n for n in live if zone_of[n] not in name)
+
         links = set()
-        for u in alive:
+        for u in live:
             zu = zone_of[u]
+            src = name.get(zu, u)
             for v in graph.walk_edges.get(u, ()):
-                zv = zone_of[v]
-                if zv == zu:
-                    if v not in alive:      # a dead pocket joined a zone
-                        links.add((anchor[zu], v))
-                elif v in alive:
-                    links.add((anchor[zu], anchor[zv]))
-                else:                       # a dead pocket was opened
-                    links.add((anchor[zu], v))
+                if v not in live:               # a walled-in pocket was opened
+                    links.add((src, v))
+                elif zone_of[v] != zu:
+                    links.add((src, name.get(zone_of[v], v)))
+
+        reach = graph.reachable_from(graph.start_nodes(chapter))
         sig[model] = Signature(
-            live=alive,
-            reach=reach,
+            live=live,
+            anchors=anchors,
+            reach=frozenset(reach & anchors),
             zones=frozenset(frozenset(v) for v in by_zone.values()),
             links=frozenset(links),
-            doors=frozenset(graph.door_nodes & alive),
+            doors=frozenset(graph.door_nodes & live),
+            orphans=orphans,
         )
     return sig
 
@@ -559,9 +645,7 @@ def verify_chapter(
     """
     problems: List[str] = []
     after = analyze_chapter(chapter, rom_data, cuts=cuts)
-    current = walk_signature(
-        chapter, after, live={m: sig.live for m, sig in baseline.items()}
-    )
+    current = walk_signature(chapter, after, like=baseline)
     ch = chapter.chapter_num
     for model in ALL_MODELS:
         was, now = baseline[model], current[model]
@@ -585,4 +669,10 @@ def verify_chapter(
             )
         if now.doors != was.doors:
             problems.append(f"ch{ch} [{model.name}] usable doors changed")
+        if now.orphans != was.orphans:
+            stray = sorted({n[0] for n in now.orphans - was.orphans})
+            problems.append(
+                f"ch{ch} [{model.name}] screens left outside every area: "
+                f"{[f'0x{i:02X}' for i in stray[:8]]}"
+            )
     return problems

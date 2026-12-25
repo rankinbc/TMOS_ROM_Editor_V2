@@ -267,11 +267,14 @@ class CohesiveConfig:
     ``seam_tolerance`` is how many 16px cells of a NEW seam may fail to line
     up (0 = as tidy as vanilla). Raising it trades looks for variety; it
     never affects finishability, which is verified separately.
+    ``cross_zone`` lets plain scenery screens (no door, stairway, event or
+    content) move between areas; anchors always stay in their own area.
     """
     match_look: bool = True
     intensity: float = 1.0
     method: str = "search"
     seam_tolerance: int = 0
+    cross_zone: bool = True
 
 
 @dataclass
@@ -616,6 +619,7 @@ def _parse_config(raw: Dict[str, Any]) -> RandomizerConfig:
                 else "search"
             ),
             seam_tolerance=max(0, min(16, int(c.get("seam_tolerance", 0)))),
+            cross_zone=bool(c.get("cross_zone", True)),
         )
 
     return config
